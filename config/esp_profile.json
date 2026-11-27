@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "esp_enabled": true,
+  "show_boxes": true,
+  "show_glow": true,
+  "show_skeleton": true,
+  "show_names": true,
+  "show_distance": true,
+  "show_health": true,
+  "show_tracers": false,
+  "show_fov": true,
+  "show_allies": false,
+  "fov_radius_deg": 8.0
+}

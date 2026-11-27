@@ -1,0 +1,32 @@
+{
+  "build": "AIMS ORBIT External Game Runtime 1.2",
+  "date": "2026-11-27",
+  "validation": {
+    "python_unit_tests": 91,
+    "python_compileall": "passed",
+    "studio_ui_smoke": "passed",
+    "studio_tabs": 8,
+    "wdk_compile": "not_run_in_linux_environment",
+    "live_windows_driver_attach": "not_tested",
+    "live_gameassembly_root_and_bone_validation": "not_tested",
+    "in_game_overlay_and_input": "not_tested"
+  },
+  "transport": {
+    "channel_abi_version": 2,
+    "max_ranges_per_batch": 128,
+    "max_bytes_per_batch": 65536,
+    "max_bytes_per_range": 4096,
+    "failed_batch_fallback": "individual_range_retry"
+  },
+  "changes": [
+    "batched getter field resolution and live per-character field sampling",
+    "batched roster class validation and dictionary member checks",
+    "batched Transform/replicated/private/health/skeleton pointer refresh",
+    "batched skeleton pose pointer/header/payload sampling for normal-sized arrays",
+    "protocol v2 request/result arrays expanded from 16 to 128 ranges"
+  ],
+  "dump_sha256": {
+    "AllDumpedRVA.txt": "bafb1fed942d029762c640bad5fd9d23169ea81e8923972aa4ddb7f732219fdd",
+    "TYPEINFO_DUMP.txt": "860b04f7aa0602f821fba9fec933342a7da2583a39263f05bfabe54ed036d651"
+  }
+}

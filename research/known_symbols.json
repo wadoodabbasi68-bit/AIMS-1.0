@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "source": "AIMS ORBIT supplied AllDumpedRVA.txt and TYPEINFO_DUMP.txt",
+  "groups": [
+    {
+      "name": "Aim assistance",
+      "symbols": [
+        "AimAssistModel.SetTarget",
+        "AimAssistModel.get_TargetPoint",
+        "AimAssistModel.get_AimCorrection",
+        "AimAssistRotationUpdater.Update",
+        "AimAssistTargetUpdater.SetTarget",
+        "AimAssistTargetUpdater.Update",
+        "BattleAimTargetUpdater.RaycastTarget",
+        "BattleAimTargetUpdater.Update",
+        "AutoAimIntentionModel.Set",
+        "AutoAimIntentionUpdater.Update"
+      ]
+    },
+    {
+      "name": "Character and rig",
+      "symbols": [
+        "BattleCharacterModel.get_Id",
+        "BattleCharacterModel.get_Role",
+        "BattleCharacterModel.get_CenterPosition",
+        "BattleCharacterModel.get_IsDead",
+        "BattleCharacterModel.get_Velocity",
+        "BattleCharacterModel.get_Animator",
+        "BattleCharacterModel.get_HitBoxAccess",
+        "BattleCharacterModel.get_HitBoxId",
+        "BattleCharacterModel.get_SkeletonModel",
+        "BattleCharacterModel.get_SkeletonAnimationModel",
+        "BattleCharacterModel.get_Transform"
+      ]
+    },
+    {
+      "name": "Camera and rotation",
+      "symbols": [
+        "BattleCameraModel.get_Position",
+        "BattleCameraModel.get_Forward",
+        "BattleCameraModel.get_Orientation",
+        "BattleCameraModel.get_Right",
+        "BattleCameraModel.get_Up",
+        "PlayerRotationInputModel.SetRotation"
+      ]
+    },
+    {
+      "name": "Target and visibility hints",
+      "symbols": [
+        "BattleAssistanceTargetModel.get_DistanceToPlayer",
+        "BattleAssistanceTargetModel.get_IsInScreenRange",
+        "BattleAssistanceTargetModel.get_WorldCenterPoint",
+        "AimTargetModel.SetTarget",
+        "AimTargetModel.GetDangerousLevelBasedOnRoles"
+      ]
+    },
+    {
+      "name": "TypeInfo anchors",
+      "symbols": [
+        "Game.Battle.Entities.Player.BattleAssistance.AimAssistModel_TypeInfo",
+        "Game.Battle.Entities.Player.BattleAssistance.AimAssistTargetModel_TypeInfo",
+        "Game.Battle.Entities.Player.Updaters.BattleAimTargetUpdater_TypeInfo",
+        "Game.Battle.Entities.Player.Camera.BattleCameraModel_TypeInfo",
+        "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo",
+        "Game.Battle.EntityModel.Player.PlayerRotationInputModel_TypeInfo"
+      ]
+    }
+  ]
+}

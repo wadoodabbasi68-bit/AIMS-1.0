@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+state/
+build/
+.venv/
+*.sqlite3
+*.log
+packages/
+bin/
+obj/
+.vs/
+*.sys
+*.pdb

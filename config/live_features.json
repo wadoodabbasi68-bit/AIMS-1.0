@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "esp_enabled": true,
+  "aim_assist_enabled": true,
+  "target_bone": "head",
+  "fov_degrees": 8.0
+}

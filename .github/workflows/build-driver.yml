@@ -1,0 +1,58 @@
+name: Build AIMS ORBIT Game Runtime Driver
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'driver/runtime/**'
+      - 'packages.config'
+      - 'Directory.Build.props'
+      - '.github/workflows/build-driver.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-x64:
+    name: Build WDM x64 driver
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore WDK and SDK NuGet packages
+        shell: pwsh
+        run: nuget restore .\packages.config -PackagesDirectory .\packages\
+
+      - name: Build AimsOrbitGameRuntime.sys
+        shell: pwsh
+        run: |
+          msbuild .\driver\runtime\AimsOrbitGameRuntime.vcxproj `
+            /m /t:Clean,Build `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            /v:minimal `
+            /nr:false
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+
+      - name: Verify output and calculate SHA-256
+        shell: pwsh
+        run: |
+          $driver = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.sys'
+          if (-not (Test-Path $driver)) { throw "Driver output not found: $driver" }
+          Get-Item $driver | Format-List FullName,Length,LastWriteTime
+          Get-FileHash $driver -Algorithm SHA256 | Format-List
+
+      - name: Upload driver artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIMS-ORBIT-GameRuntime-x64-Release
+          path: |
+            bin/runtime/Release/AimsOrbitGameRuntime.sys
+            bin/runtime/Release/AimsOrbitGameRuntime.pdb
+          if-no-files-found: error
+          retention-days: 14

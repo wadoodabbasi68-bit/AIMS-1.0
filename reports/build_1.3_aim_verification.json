@@ -1,0 +1,26 @@
+{
+  "build": "1.3.1",
+  "date": "2026-11-27",
+  "unit_tests": 125,
+  "python_compileall": "passed",
+  "studio_ui_smoke": "passed; 8 tabs constructed under Xvfb; target priority, smoothing mode, lock duration loaded from profile",
+  "dump_validation": {
+    "dump_hashes_match_catalog": true,
+    "all_method_rvas_match_symbol_value_and_line": true,
+    "all_typeinfo_anchors_match_symbol_value_and_line": true,
+    "all_core_symbols_match": true
+  },
+  "method_rvas_matched": "285/285",
+  "typeinfo_anchors_matched": "21/21",
+  "runtime_binary_validation": "not performed; no target GameAssembly.dll binary supplied",
+  "wdk_build": "not performed in this Linux environment",
+  "live_game_attach": "not performed in this environment",
+  "known_runtime_gaps": [
+    "live LOS/visibility owning link unresolved",
+    "full BonesHierarchyData layout unresolved",
+    "live GameAssembly build hash not verified",
+    "actual in-game aim feel and prediction settings require calibration against live frame samples"
+  ],
+  "standalone_aim_quality_tests": 22,
+  "standalone_motion_estimator_tests": 5
+}
