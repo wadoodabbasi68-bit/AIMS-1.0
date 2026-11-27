@@ -40,7 +40,7 @@
 ## Validation performed
 
 - `python -m compileall -q src tools python tests` — passed.
-- `python -m unittest discover -s tests -v` — **140 tests passed**.
+- `python -m unittest discover -s tests -v` — **165 tests passed**.
 - `python tools/audit_dump_offsets.py` — passed; both dump hashes match the curated catalog, **285/285 method RVAs** and **21/21 TypeInfo anchors** match symbol, value and source line.
 
 ## Not yet validated
@@ -54,3 +54,28 @@ This review environment is Linux and does not have the Visual Studio/WDK x64 bui
 - The local build script and GitHub workflow explicitly pass `/p:SignMode=Off` during compilation so the WDK does not invoke its implicit signing task.
 - The GitHub workflow performs a separate test-sign step using `signtool sign /fd SHA256`, exports the matching public `.cer`, and runs SignTool Authenticode-policy verification (`verify /pa /v`) before uploading the artifact.
 - The CI signature is a temporary development/test signature, not a Microsoft production signature.
+
+
+## Follow-up compile correction — shared-channel pointer alias
+
+The previous signing-fix ZIP did not include the pointer-alias change even though the standalone patch did. This caused the repeated MSVC errors at `AimsOrbitGameRuntime.c(58)` and the downstream parser errors. The authoritative protocol declaration in `driver/runtime/include/AimsOrbitRuntimeProtocol.h` now declares both `AIMS_RUNTIME_SHARED_CHANNEL` and `PAIMS_RUNTIME_SHARED_CHANNEL`. A regression test asserts that the alias is present because the driver file context uses it. This is a source-level correction; only the next Windows WDK Actions run can confirm compilation.
+
+
+## Full source audit additions (2026-11-28)
+
+- Added remove-lock and fast-mutex protection for per-file driver channel lifetime and concurrent register/unregister/cleanup transitions.
+- Cleared prior process, GameAssembly candidate, and target references when a new robrun.exe is selected.
+- Made app detach return explicit success/failure and coordinated sampler/auto-attach shutdown before releasing runtime resources.
+- Matched auto-attach selection to the exact PID/base/size reported by the driver.
+- Added workflow preflight for the actual header/source pair and commit/header hashes.
+- Fixed symbol database path resolution to use the current configured DB path at call time.
+- Expanded automated regression coverage to 163 passing tests.
+- See `AIMS_ORBIT_FULL_CODE_AUDIT_2026-11-28.md` for validation scope and outstanding Windows/live-game checks.
+
+
+## Final full-source audit follow-up — 2026-11-28
+
+- Serialized `SharedMemoryRuntimeChannel.close()` with in-flight `_send()` operations so unregister/handle/buffer teardown cannot race an outstanding request. Added a concurrency regression test.
+- Found and repaired 10 stale entries in `manifest.sha256`. Added `tools/audit_manifest.py` to regenerate or verify the native launcher's SHA-256 manifest, plus a regression test.
+- Added the manifest verification to GitHub Actions and the Windows package build check, preventing an updated source tree from being shipped with a stale integrity manifest.
+- Current regression suite: **165 tests passed**.

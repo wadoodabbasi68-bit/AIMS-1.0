@@ -25,7 +25,7 @@
 ## Validation performed
 
 - `python -m compileall -q src tools python` — passed.
-- `python -m unittest discover -s tests -v` — **140 tests passed**.
+- `python -m unittest discover -s tests -v` — **165 tests passed**.
 - `python tools/audit_dump_offsets.py` — passed; dump hashes match the catalog, **285/285 method RVAs** and **21/21 TypeInfo anchors** match the supplied raw dumps.
 - Shared-memory ABI x64 sizes are asserted by the tests and WDK source: registration 32 B, request 2,096 B, response 66,616 B, channel 68,720 B.
 
@@ -64,3 +64,8 @@ See `PATCH_NOTES_2026-11-28.md` for details. This patch adds a kernel-owned snap
 A later Windows Actions run showed that MSBuild successfully compiled `AimsOrbitGameRuntime.sys`, then failed in `SIGNTASK` because the selected signing path did not specify a file digest algorithm (`/fd`). The earlier `SignMode=Off` value was in the wrong MSBuild XML location and therefore did not reliably disable implicit WDK signing.
 
 The follow-up source package corrects this by moving `SignMode=Off` to a project `PropertyGroup`, explicitly setting `FileDigestAlgorithm=sha256`, and passing `/p:SignMode=Off` on the compile command. GitHub Actions then signs in a separate step with `/fd SHA256`, exports the matching public test certificate, and verifies the embedded signature. The updated workflow has been statically reviewed and the local Python test suite passes; it has **not** yet been executed on a Windows WDK runner. The next Actions run is the required confirmation.
+
+
+## Final full-source audit additions
+
+The final audit also serialized shared-channel close with in-flight requests and added a SHA-256 manifest generator/verifier. The checked manifest now covers 99 project files and is verified in local tests and GitHub Actions. The current portable regression suite passes **165 tests**. This still does not replace the required Windows WDK build or live game integration test.

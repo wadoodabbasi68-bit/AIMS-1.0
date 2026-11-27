@@ -53,6 +53,8 @@ static BOOLEAN g_ProcessNotifyRegistered = FALSE;
 static BOOLEAN g_ImageNotifyRegistered = FALSE;
 
 typedef struct _AIMS_RUNTIME_FILE_CONTEXT {
+    IO_REMOVE_LOCK RemoveLock; /* keeps the per-file context alive across in-flight IOCTLs */
+    FAST_MUTEX ChannelMutex; /* serializes register/unregister/cleanup resource transitions */
     PEPROCESS OwnerProcess;
     PMDL SharedMdl;
     PAIMS_RUNTIME_SHARED_CHANNEL Shared;
@@ -215,16 +217,37 @@ static VOID AimsProcessNotify(
         return;
     }
 
-    /* Only track the game process selected by the AIMS Studio workflow. */
+    /* Select the newest robrun.exe and invalidate every reference to the old
+       process before accepting a GameAssembly image-load event for the new one. */
     if (AimsIsRobRunName(CreateInfo->ImageFileName)) {
         KIRQL oldIrql;
-        PEPROCESS oldRobRun;
+        PEPROCESS oldRobRun = NULL;
+        PEPROCESS oldCandidate = NULL;
+        PEPROCESS oldTarget = NULL;
+
         ObReferenceObject(Process);
         KeAcquireSpinLock(&g_GameLock, &oldIrql);
         oldRobRun = g_RobRunProcess;
+        oldCandidate = g_GameAssemblyProcess;
+        oldTarget = g_TargetProcess;
+
         g_RobRunProcess = Process;
+        g_GameAssemblyProcess = NULL;
+        g_GameAssemblyPid = 0;
+        g_GameAssemblyCreateTime = 0;
+        g_GameAssemblyBase = 0;
+        g_GameAssemblySize = 0;
+        g_TargetProcess = NULL;
+        g_TargetPid = 0;
+        g_TargetCreateTime = 0;
+        g_TargetModuleBase = 0;
+        g_TargetModuleSize = 0;
         KeReleaseSpinLock(&g_GameLock, oldIrql);
+
+        /* Each slot owns its own object reference, even when pointers match. */
         if (oldRobRun != NULL) ObDereferenceObject(oldRobRun);
+        if (oldCandidate != NULL) ObDereferenceObject(oldCandidate);
+        if (oldTarget != NULL) ObDereferenceObject(oldTarget);
     }
     UNREFERENCED_PARAMETER(ProcessId);
 }
@@ -669,6 +692,8 @@ static NTSTATUS AimsCreateClose(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP I
             POOL_FLAG_NON_PAGED, sizeof(*context), AIMS_RUNTIME_POOL_TAG);
         if (context == NULL) return AimsCompleteIrp(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
         RtlZeroMemory(context, sizeof(*context));
+        IoInitializeRemoveLock(&context->RemoveLock, AIMS_RUNTIME_POOL_TAG, 0, 0);
+        ExInitializeFastMutex(&context->ChannelMutex);
         context->OwnerProcess = PsGetCurrentProcess();
         ObReferenceObject(context->OwnerProcess);
 
@@ -690,6 +715,11 @@ static NTSTATUS AimsCreateClose(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP I
         PEPROCESS oldTarget = NULL;
         KIRQL targetIrql;
 
+        /* Take a cleanup reference, then wait for IOCTLs already using FsContext. */
+        if (!NT_SUCCESS(IoAcquireRemoveLock(&context->RemoveLock, Irp)))
+            return AimsCompleteIrp(Irp, STATUS_DELETE_PENDING, 0);
+        IoReleaseRemoveLockAndWait(&context->RemoveLock, Irp);
+        ExAcquireFastMutex(&context->ChannelMutex);
         AimsFreeChannel(context);
         KeAcquireSpinLock(&g_GameLock, &targetIrql);
         oldTarget = g_TargetProcess;
@@ -706,6 +736,7 @@ static NTSTATUS AimsCreateClose(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP I
         KeReleaseSpinLock(&g_ContextLock, oldIrql);
         stack->FileObject->FsContext = NULL;
         if (context->OwnerProcess != NULL) ObDereferenceObject(context->OwnerProcess);
+        ExReleaseFastMutex(&context->ChannelMutex);
         ExFreePoolWithTag(context, AIMS_RUNTIME_POOL_TAG);
     }
     return AimsCompleteIrp(Irp, STATUS_SUCCESS, 0);
@@ -722,18 +753,32 @@ static NTSTATUS AimsDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (context == NULL || context->OwnerProcess != PsGetCurrentProcess())
+    if (context == NULL)
         return AimsCompleteIrp(Irp, STATUS_ACCESS_DENIED, 0);
 
-    if (code == IOCTL_AIMS_RUNTIME_REGISTER_CHANNEL) {
-        if (input == NULL || inLength < sizeof(AIMS_RUNTIME_REGISTER_CHANNEL))
-            status = STATUS_BUFFER_TOO_SMALL;
-        else
-            status = AimsRegisterChannel(context, (const AIMS_RUNTIME_REGISTER_CHANNEL*)input);
-    } else if (code == IOCTL_AIMS_RUNTIME_UNREGISTER_CHANNEL) {
-        AimsFreeChannel(context);
-        status = STATUS_SUCCESS;
+    status = IoAcquireRemoveLock(&context->RemoveLock, Irp);
+    if (!NT_SUCCESS(status))
+        return AimsCompleteIrp(Irp, status, 0);
+
+    if (context->OwnerProcess != PsGetCurrentProcess()) {
+        IoReleaseRemoveLock(&context->RemoveLock, Irp);
+        return AimsCompleteIrp(Irp, STATUS_ACCESS_DENIED, 0);
     }
+
+    if (code == IOCTL_AIMS_RUNTIME_REGISTER_CHANNEL || code == IOCTL_AIMS_RUNTIME_UNREGISTER_CHANNEL) {
+        ExAcquireFastMutex(&context->ChannelMutex);
+        if (code == IOCTL_AIMS_RUNTIME_REGISTER_CHANNEL) {
+            if (input == NULL || inLength < sizeof(AIMS_RUNTIME_REGISTER_CHANNEL))
+                status = STATUS_BUFFER_TOO_SMALL;
+            else
+                status = AimsRegisterChannel(context, (const AIMS_RUNTIME_REGISTER_CHANNEL*)input);
+        } else {
+            AimsFreeChannel(context);
+            status = STATUS_SUCCESS;
+        }
+        ExReleaseFastMutex(&context->ChannelMutex);
+    }
+    IoReleaseRemoveLock(&context->RemoveLock, Irp);
     return AimsCompleteIrp(Irp, status, 0);
 }
 
@@ -768,9 +813,13 @@ static VOID AimsDriverUnload(_In_ PDRIVER_OBJECT DriverObject)
     g_ActiveContext = NULL;
     KeReleaseSpinLock(&g_ContextLock, oldIrql);
     if (activeContext != NULL) {
+        if (NT_SUCCESS(IoAcquireRemoveLock(&activeContext->RemoveLock, NULL)))
+            IoReleaseRemoveLockAndWait(&activeContext->RemoveLock, NULL);
+        ExAcquireFastMutex(&activeContext->ChannelMutex);
         AimsFreeChannel(activeContext);
         if (activeContext->OwnerProcess != NULL)
             ObDereferenceObject(activeContext->OwnerProcess);
+        ExReleaseFastMutex(&activeContext->ChannelMutex);
         ExFreePoolWithTag(activeContext, AIMS_RUNTIME_POOL_TAG);
     }
 

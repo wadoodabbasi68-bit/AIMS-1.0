@@ -6,6 +6,12 @@ on:
     branches: [ main ]
     paths:
       - 'driver/runtime/**'
+      - 'src/**'
+      - 'python/**'
+      - 'tools/**'
+      - 'tests/**'
+      - 'research/aim_runtime_symbols.json'
+      - 'data/dumps/**'
       - 'packages.config'
       - 'Directory.Build.props'
       - 'build_game_runtime.ps1'
@@ -16,18 +22,72 @@ permissions:
 
 jobs:
   build-x64:
-    name: Build and test-sign WDM x64 driver
+    name: Test, build and test-sign WDM x64 driver
     runs-on: windows-2025-vs2026
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
 
       - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Verify repository root and required runtime header
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Commit: $env:GITHUB_SHA"
+          Write-Host "Workspace: $PWD"
+          $headerPath = Join-Path $PWD 'driver\runtime\include\AimsOrbitRuntimeProtocol.h'
+          $sourcePath = Join-Path $PWD 'driver\runtime\AimsOrbitGameRuntime.c'
+          $projectPath = Join-Path $PWD 'driver\runtime\AimsOrbitGameRuntime.vcxproj'
+          foreach ($path in @($headerPath, $sourcePath, $projectPath)) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "Required project file missing: $path. Extract the project contents to the repository root." }
+          }
+          $header = Get-Content -LiteralPath $headerPath -Raw
+          $source = Get-Content -LiteralPath $sourcePath -Raw
+          if ($header -notmatch '(?s)\}\s*AIMS_RUNTIME_SHARED_CHANNEL\s*,\s*\*PAIMS_RUNTIME_SHARED_CHANNEL\s*;') {
+            throw "Wrong/old protocol header: required PAIMS_RUNTIME_SHARED_CHANNEL typedef is missing at $headerPath"
+          }
+          if ($source -notmatch '#include\s+"include/AimsOrbitRuntimeProtocol\.h"') {
+            throw "Driver does not include the expected ABI header: $sourcePath"
+          }
+          if ($source -notmatch '#define\s+AIMS_RUNTIME_KERNEL_TYPES\s+1') {
+            throw "Driver must define AIMS_RUNTIME_KERNEL_TYPES before including the ABI header."
+          }
+          Write-Host "Protocol header SHA-256: $((Get-FileHash -LiteralPath $headerPath -Algorithm SHA256).Hash)"
+          Select-String -LiteralPath $headerPath -Pattern 'PAIMS_RUNTIME_SHARED_CHANNEL' | ForEach-Object { Write-Host $_.Line }
+
+      - name: Run complete Python regression suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw "Python test suite failed with exit code $LASTEXITCODE" }
+
+      - name: Validate Python syntax and supplied dump catalog
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m compileall -q src tools python tests
+          if ($LASTEXITCODE -ne 0) { throw "Python compileall failed with exit code $LASTEXITCODE" }
+          python tools/audit_manifest.py
+          if ($LASTEXITCODE -ne 0) { throw "Native launcher manifest audit failed with exit code $LASTEXITCODE" }
+          python tools/audit_dump_offsets.py
+          if ($LASTEXITCODE -ne 0) { throw "Dump audit failed with exit code $LASTEXITCODE" }
 
       - name: Restore WDK and SDK NuGet packages
         shell: pwsh
-        run: nuget restore .\packages.config -PackagesDirectory .\packages\
+        run: |
+          $ErrorActionPreference = 'Stop'
+          nuget restore .\packages.config -PackagesDirectory .\packages\
+          if ($LASTEXITCODE -ne 0) { throw "NuGet restore failed with exit code $LASTEXITCODE" }
 
       - name: Compile AimsOrbitGameRuntime.sys (signing disabled during MSBuild)
         shell: pwsh
@@ -67,25 +127,24 @@ jobs:
           New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
           $certificatePath = Join-Path $artifactDir 'AimsOrbitGameRuntime-TestSigning.cer'
           Export-Certificate -Cert $certificate -FilePath $certificatePath -Type CERT | Out-Null
-
-          # Trust this ephemeral CI test certificate on the runner so embedded-signature verification can run.
           Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
           Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
 
           & $signtool.FullName sign /v /fd SHA256 /sha1 $certificate.Thumbprint /s My $driver
           if ($LASTEXITCODE -ne 0) { throw "SignTool signing failed with exit code $LASTEXITCODE" }
-
           & $signtool.FullName verify /pa /v $driver
           if ($LASTEXITCODE -ne 0) { throw "SignTool Authenticode verification failed with exit code $LASTEXITCODE" }
 
           Copy-Item $driver $artifactDir
           $pdb = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.pdb'
           if (Test-Path $pdb) { Copy-Item $pdb $artifactDir }
-
           $driverHash = (Get-FileHash $driver -Algorithm SHA256).Hash
           @(
             'AIMS ORBIT Game Runtime Driver build report'
+            "Commit: $env:GITHUB_SHA"
             'Configuration: Release|x64'
+            'Python regression suite: Passed'
+            'Dump catalog audit: Passed'
             'Compilation: Passed'
             'Signing: Test-signed (not production-signed)'
             'File digest: SHA256'
@@ -96,7 +155,7 @@ jobs:
           ) | Set-Content -Path (Join-Path $artifactDir 'BUILD-AND-SIGN-REPORT.txt') -Encoding utf8
 
       - name: Upload signed driver, public certificate, and report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AIMS-ORBIT-GameRuntime-x64-Release
           path: artifacts/*

@@ -29,5 +29,11 @@ foreach ($RelativePath in $Required) {
     if (-not (Test-Path $Path)) { throw "Required runtime file missing: $Path" }
 }
 
+$ManifestAudit = Join-Path $Root 'tools\audit_manifest.py'
+if (Test-Path $ManifestAudit) {
+    python $ManifestAudit
+    if ($LASTEXITCODE -ne 0) { throw 'Native launcher integrity manifest is stale or invalid.' }
+}
+
 Write-Host 'Runtime source/package checks passed.'
-Write-Host 'Launch run_aim_studio.bat after your mapper has loaded AimsOrbitGameRuntime.sys.'
+Write-Host 'Launch run_aim_studio.bat after the signed runtime driver is loaded.'

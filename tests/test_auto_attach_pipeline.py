@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ from aims_orbit_next.runtime_discovery import ModuleInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from aim_assist_studio import AimAssistStudio  # noqa: E402
+from aim_assist_studio import AimAssistStudio, select_driver_observed_candidate  # noqa: E402
 
 
 class FakeRuntimeSession:
@@ -77,6 +78,28 @@ class AutoAttachPipelineTests(unittest.TestCase):
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("build_game_runtime.ps1", source)
             self.assertNotIn("AimsOrbitMonitor.vcxproj", source)
+
+
+    def test_reconnect_retries_without_closing_session_if_worker_is_still_alive(self):
+        studio = AimAssistStudio.__new__(AimAssistStudio)
+        studio._closing = False
+        studio._runtime_reconnect_pending = True
+        studio.auto_pipeline_active = True
+        studio.auto_pipeline_stop_event = threading.Event()
+        studio.root = SimpleNamespace(after=lambda delay, callback: scheduled.append((delay, callback)))
+        studio.session_closed = False
+        studio.live_session = SimpleNamespace(close=lambda: setattr(studio, "session_closed", True))
+        studio.live_runtime_channel = SimpleNamespace(close=lambda: setattr(studio, "channel_closed", True))
+        studio._stop_external_features = lambda silent=False: False
+        scheduled = []
+
+        studio._restart_auto_attach_after_runtime_failure()
+
+        self.assertFalse(studio.session_closed)
+        self.assertFalse(getattr(studio, "channel_closed", False))
+        self.assertTrue(studio._runtime_reconnect_pending)
+        self.assertEqual(scheduled[0][0], 500)
+
 
 
 class _FakeOverlayProcess:
@@ -157,6 +180,7 @@ class RuntimeReconnectTests(unittest.TestCase):
         studio._closing = False
         studio._runtime_reconnect_pending = True
         studio.auto_pipeline_active = True
+        studio.auto_pipeline_stop_event = threading.Event()
         studio.external_runtime = None
         studio.esp_overlay_process = None
         studio._esp_overlay_pid = None
@@ -168,7 +192,7 @@ class RuntimeReconnectTests(unittest.TestCase):
         studio.session_closed = False
         studio.channel_closed = False
         starts = []
-        studio._stop_external_features = lambda silent=False: None
+        studio._stop_external_features = lambda silent=False: True
         studio._auto_pipeline_start = lambda: starts.append(True)
 
         studio._restart_auto_attach_after_runtime_failure()
@@ -178,6 +202,79 @@ class RuntimeReconnectTests(unittest.TestCase):
         self.assertIsNone(studio.live_session)
         self.assertIsNone(studio.live_runtime_channel)
         self.assertEqual(starts, [True])
+
+
+class DriverObservedCandidateTests(unittest.TestCase):
+    def test_selects_exact_pid_base_and_size_not_first_enumerated_process(self):
+        rows = [
+            (SimpleNamespace(pid=101), SimpleNamespace(base=0x10000000, size=0x1000)),
+            (SimpleNamespace(pid=202), SimpleNamespace(base=0x50000000, size=0x2000)),
+        ]
+        status = SimpleNamespace(
+            gameassembly_seen=True, process_id=202,
+            module_base=0x50000000, module_size=0x2000,
+        )
+        self.assertIs(select_driver_observed_candidate(rows, status), rows[1])
+
+    def test_rejects_candidate_when_driver_module_tuple_differs(self):
+        rows = [(SimpleNamespace(pid=202), SimpleNamespace(base=0x50000000, size=0x2000))]
+        status = SimpleNamespace(
+            gameassembly_seen=True, process_id=202,
+            module_base=0x50001000, module_size=0x2000,
+        )
+        self.assertIsNone(select_driver_observed_candidate(rows, status))
+
+    def test_waits_until_driver_has_seen_gameassembly(self):
+        rows = [(SimpleNamespace(pid=202), SimpleNamespace(base=0x50000000, size=0x2000))]
+        status = SimpleNamespace(
+            gameassembly_seen=False, process_id=0, module_base=0, module_size=0,
+        )
+        self.assertIsNone(select_driver_observed_candidate(rows, status))
+
+
+
+class LiveDetachLifecycleTests(unittest.TestCase):
+    class _Value:
+        def __init__(self): self.value = ""
+        def set(self, value): self.value = value
+
+    def test_detach_keeps_session_when_sampler_is_still_stopping(self):
+        studio = AimAssistStudio.__new__(AimAssistStudio)
+        closed = []
+        studio.live_feature_status = self._Value()
+        studio.live_session = SimpleNamespace(close=lambda: closed.append(True))
+        studio.live_inspector = object()
+        studio.live_root_report = object()
+        studio._stop_external_features = lambda silent=True: False
+        self.assertFalse(studio._live_detach())
+        self.assertEqual(closed, [])
+        self.assertIsNotNone(studio.live_session)
+
+    def test_detach_closes_session_and_returns_true(self):
+        studio = AimAssistStudio.__new__(AimAssistStudio)
+        closed = []
+        studio.live_feature_status = self._Value()
+        studio.external_runtime_status = self._Value()
+        studio.live_session = SimpleNamespace(close=lambda: closed.append(True))
+        studio.live_inspector = object()
+        studio.live_root_report = object()
+        studio._stop_external_features = lambda silent=True: True
+        self.assertTrue(studio._live_detach())
+        self.assertEqual(closed, [True])
+        self.assertIsNone(studio.live_session)
+        self.assertIsNone(studio.live_inspector)
+        self.assertIsNone(studio.live_root_report)
+
+    def test_detach_preserves_session_reference_when_close_raises(self):
+        studio = AimAssistStudio.__new__(AimAssistStudio)
+        studio.live_feature_status = self._Value()
+        session = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("close failed")))
+        studio.live_session = session
+        studio.live_inspector = object()
+        studio.live_root_report = object()
+        studio._stop_external_features = lambda silent=True: True
+        self.assertFalse(studio._live_detach())
+        self.assertIs(studio.live_session, session)
 
 
 if __name__ == "__main__":

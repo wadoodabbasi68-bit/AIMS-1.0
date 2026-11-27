@@ -73,6 +73,21 @@ from aims_orbit_next.aim_engine import (  # noqa: E402
 from aims_orbit_next.external_runtime import ExternalFeatureRuntime  # noqa: E402
 
 
+def select_driver_observed_candidate(rows, driver_status):
+    """Match process discovery to the exact process/module tuple tracked by the driver."""
+    if not getattr(driver_status, "gameassembly_seen", False):
+        return None
+    pid = int(getattr(driver_status, "process_id", 0) or 0)
+    base = int(getattr(driver_status, "module_base", 0) or 0)
+    size = int(getattr(driver_status, "module_size", 0) or 0)
+    if pid <= 0 or base <= 0 or size <= 0:
+        return None
+    return next((row for row in rows
+                 if int(row[0].pid) == pid
+                 and int(row[1].base) == base
+                 and int(row[1].size) == size), None)
+
+
 class AimAssistStudio:
     BG = "#0d141c"
     PANEL = "#15212d"
@@ -120,6 +135,8 @@ class AimAssistStudio:
         self.live_watch_active = False
         self.live_watch_thread: threading.Thread | None = None
         self.auto_pipeline_active = False
+        self.auto_pipeline_stop_event = threading.Event()
+        self.auto_pipeline_stop_event.set()
         self.auto_pipeline_thread: threading.Thread | None = None
         self._build()
         self._load_profile()
@@ -289,9 +306,22 @@ class AimAssistStudio:
         except tk.TclError:
             pass
 
+    def _stop_auto_pipeline(self, timeout: float = 0.05) -> bool:
+        """Signal the discovery worker and report whether it has fully exited."""
+        self.auto_pipeline_active = False
+        self.auto_pipeline_stop_event.set()
+        thread = getattr(self, "auto_pipeline_thread", None)
+        if thread is None or not thread.is_alive():
+            return True
+        if thread is threading.current_thread():
+            return False
+        thread.join(timeout=max(0.0, float(timeout)))
+        return not thread.is_alive()
+
     def _auto_pipeline_start(self) -> None:
-        if self.auto_pipeline_active:
+        if self._closing or self.auto_pipeline_active:
             return
+        self.auto_pipeline_stop_event.clear()
         self.auto_pipeline_active = True
         self.auto_pipeline_thread = threading.Thread(
             target=self._auto_pipeline_worker, name="AIMS-RobRun-AutoAttach", daemon=True
@@ -311,7 +341,7 @@ class AimAssistStudio:
         next_root_attempt = 0.0
         last_wait_notice = 0.0
         try:
-            while self.auto_pipeline_active:
+            while self.auto_pipeline_active and not self.auto_pipeline_stop_event.is_set():
                 if channel is None:
                     try:
                         channel = SharedMemoryRuntimeChannel(timeout_ms=1800)
@@ -332,29 +362,36 @@ class AimAssistStudio:
                                 f"Waiting for AimsOrbitGameRuntime device: {exc}"
                             )
                             last_wait_notice = now
-                        time.sleep(1.5)
+                        self.auto_pipeline_stop_event.wait(1.5)
                         continue
 
                 if session is None:
                     try:
+                        driver_status = channel.query_status()
                         rows = discover_gameassembly_processes(process_name="robrun.exe")
                         self._auto_post(self._live_apply_candidates, rows, None)
                     except Exception as exc:
                         self._auto_post(self.live_feature_status.set, f"Game discovery error: {exc}")
-                        time.sleep(2.0)
-                        continue
-                    if not rows:
-                        now = time.monotonic()
-                        if now - last_wait_notice > 3.0:
-                            self._auto_post(
-                                self.live_feature_status.set,
-                                "Runtime connected. Waiting for robrun.exe to load GameAssembly.dll."
-                            )
-                            last_wait_notice = now
-                        time.sleep(1.5)
+                        self.auto_pipeline_stop_event.wait(2.0)
                         continue
 
-                    process, module = rows[0]
+                    candidate = select_driver_observed_candidate(rows, driver_status)
+                    if candidate is None:
+                        now = time.monotonic()
+                        if now - last_wait_notice > 3.0:
+                            if driver_status.gameassembly_seen:
+                                message = (
+                                    f"Driver observed GameAssembly for PID {driver_status.process_id}, "
+                                    "but its current module tuple is not in the process list yet. Refreshing..."
+                                )
+                            else:
+                                message = "Runtime connected. Waiting for the driver to observe robrun.exe + GameAssembly.dll."
+                            self._auto_post(self.live_feature_status.set, message)
+                            last_wait_notice = now
+                        self.auto_pipeline_stop_event.wait(1.5)
+                        continue
+
+                    process, module = candidate
                     try:
                         current = next((item for item in enumerate_processes() if item.pid == process.pid), None)
                         if current is None or not identity_matches(process, current):
@@ -369,7 +406,7 @@ class AimAssistStudio:
                             self.live_feature_status.set,
                             f"Found robrun.exe + GameAssembly.dll; waiting for driver attach validation: {exc}"
                         )
-                        time.sleep(2.0)
+                        self.auto_pipeline_stop_event.wait(2.0)
                         continue
 
                 if session is not None and inspector is not None:
@@ -378,7 +415,7 @@ class AimAssistStudio:
                         if current is None or not identity_matches(session.process, current):
                             raise RuntimeDiscoveryError("robrun.exe exited or its process identity changed.")
                         if time.monotonic() < next_root_attempt:
-                            time.sleep(1.0)
+                            self.auto_pipeline_stop_event.wait(1.0)
                             continue
                         self._auto_post(
                             self.live_feature_status.set,
@@ -406,7 +443,7 @@ class AimAssistStudio:
                             f"Root-chain validation is retrying: {exc}"
                         )
                         next_root_attempt = time.monotonic() + 15.0
-                time.sleep(1.0)
+                self.auto_pipeline_stop_event.wait(1.0)
         finally:
             if not handed_off:
                 if session is not None:
@@ -437,6 +474,8 @@ class AimAssistStudio:
         )
 
     def _auto_session_attached(self, session, inspector) -> None:
+        if self._closing:
+            return  # Worker still owns the session and closes it in its finally block.
         if self.live_session is not None and self.live_session is not session:
             try:
                 self.live_session.close()
@@ -463,6 +502,16 @@ class AimAssistStudio:
         )
 
     def _auto_pipeline_ready(self, channel, session, inspector, report) -> None:
+        if self._closing:
+            try:
+                session.close()
+            except Exception:
+                pass
+            try:
+                channel.close()
+            except Exception:
+                pass
+            return
         self.live_runtime_channel = channel
         self.live_session = session
         self.live_inspector = inspector
@@ -505,7 +554,12 @@ class AimAssistStudio:
                 except Exception:
                     pass
                 self.live_runtime_channel = None
-        self._live_detach()
+        if not self._stop_auto_pipeline():
+            self.live_feature_status.set("Waiting for the auto-attach worker before reconnecting to the driver...")
+            self.root.after(150, self._live_load_driver)
+            return
+        if not self._live_detach():
+            return
         try:
             channel = SharedMemoryRuntimeChannel()
             channel.ping()
@@ -530,8 +584,12 @@ class AimAssistStudio:
 
     def _live_unload_driver(self) -> None:
         """Disconnect the client; driver lifetime is managed externally."""
-        self.auto_pipeline_active = False
-        self._live_detach()
+        if not self._stop_auto_pipeline():
+            self.live_feature_status.set("Waiting for the auto-attach worker to release its runtime channel...")
+            self.root.after(150, self._live_unload_driver)
+            return
+        if not self._live_detach():
+            return
         if self.live_runtime_channel is not None:
             self.live_runtime_channel.close()
             self.live_runtime_channel = None
@@ -549,7 +607,7 @@ class AimAssistStudio:
 
     def _live_stop_watch(self) -> None:
         self.live_watch_active = False
-        self.auto_pipeline_active = False
+        self._stop_auto_pipeline()
         self.live_feature_status.set("Automatic game wait stopped.")
 
     def _live_watch_worker(self) -> None:
@@ -607,7 +665,19 @@ class AimAssistStudio:
             self.live_feature_status.set("Connect to the AimsOrbitGameRuntime device first.")
             return
         process, expected_module = candidate
-        self._live_detach()
+        if not self._stop_auto_pipeline():
+            self.live_feature_status.set("Waiting for automatic discovery to release its channel before manual attach...")
+            self.root.after(150, self._live_attach_selected)
+            return
+        if not self._live_detach():
+            return
+        if self.live_runtime_channel is not None:
+            try:
+                self.live_runtime_channel.ping()
+            except RuntimeChannelError:
+                self.live_feature_status.set("Runtime channel was released. Reconnecting; select the game candidate again after connection.")
+                self._live_load_driver()
+                return
         try:
             current = next((p for p in enumerate_processes() if p.pid == process.pid), None)
             if current is None or not identity_matches(process, current):
@@ -885,8 +955,15 @@ class AimAssistStudio:
         self._runtime_reconnect_pending = False
         if self._closing:
             return
-        self.auto_pipeline_active = False
-        self._stop_external_features(silent=True)
+        if not self._stop_auto_pipeline():
+            self._runtime_reconnect_pending = True
+            self.root.after(150, self._restart_auto_attach_after_runtime_failure)
+            return
+        if not self._stop_external_features(silent=True):
+            # Do not close the session or mailbox while the sampler is still using it.
+            self._runtime_reconnect_pending = True
+            self.root.after(500, self._restart_auto_attach_after_runtime_failure)
+            return
         session, self.live_session = self.live_session, None
         if session is not None:
             try:
@@ -904,13 +981,23 @@ class AimAssistStudio:
         self.live_feature_status.set("Runtime stopped unexpectedly. Reconnecting to the driver and waiting for robrun.exe...")
         self._auto_pipeline_start()
 
-    def _stop_external_features(self, *, silent: bool = False) -> None:
-        runtime, self.external_runtime = self.external_runtime, None
+    def _stop_external_features(self, *, silent: bool = False) -> bool:
+        runtime = self.external_runtime
         if runtime is not None:
             try:
-                runtime.stop()
-            except Exception:
-                pass
+                stopped = runtime.stop(timeout=0.25)
+            except Exception as exc:
+                stopped = False
+                if not silent and hasattr(self, "external_runtime_status"):
+                    self.external_runtime_status.set(f"Runtime shutdown error: {exc}")
+            if not stopped:
+                if not silent and hasattr(self, "external_runtime_status"):
+                    self.external_runtime_status.set(
+                        "Runtime is still finishing a sample; resources have been kept open safely."
+                    )
+                return False
+            if self.external_runtime is runtime:
+                self.external_runtime = None
         overlay, self.esp_overlay_process = self.esp_overlay_process, None
         self._esp_overlay_pid = None
         if overlay is not None and overlay.poll() is None:
@@ -922,6 +1009,7 @@ class AimAssistStudio:
                 except Exception: pass
         if not silent and hasattr(self, "external_runtime_status"):
             self.external_runtime_status.set("External aim/ESP loop stopped.")
+        return True
 
     def _ensure_esp_overlay(self, pid: int) -> None:
         pid = int(pid)
@@ -949,16 +1037,27 @@ class AimAssistStudio:
         )
         self._esp_overlay_pid = pid
 
-    def _live_detach(self) -> None:
-        self._stop_external_features(silent=True)
-        self.live_root_report = None
-        if self.live_session:
-            self.live_session.close()
+    def _live_detach(self) -> bool:
+        """Stop sampling before releasing the session it depends on."""
+        if not self._stop_external_features(silent=True):
+            self.live_feature_status.set(
+                "Sampler is still stopping; the attached session remains open until cleanup completes."
+            )
+            return False
+        session = self.live_session
+        if session is not None:
+            try:
+                session.close()
+            except Exception as exc:
+                self.live_feature_status.set(f"Session close reported an error: {exc}")
+                return False
         self.live_session = None
         self.live_inspector = None
+        self.live_root_report = None
         self.live_feature_status.set("Detached from GameAssembly.dll. Shared runtime channel remains connected.")
         if hasattr(self, "external_runtime_status"):
             self.external_runtime_status.set("External runtime stopped because the game session detached.")
+        return True
 
     def _load_live_feature_config(self) -> None:
         import json
@@ -1585,8 +1684,23 @@ class AimAssistStudio:
     def _on_close(self) -> None:
         self._closing = True
         self.live_watch_active = False
-        self.auto_pipeline_active = False
-        self._stop_external_features(silent=True)
+        self._stop_auto_pipeline()
+        if not self._stop_external_features(silent=True):
+            # Keep the window and driver/session alive until the worker is done.
+            try:
+                self.root.after(250, self._on_close)
+            except tk.TclError:
+                pass
+            return
+        auto_thread = self.auto_pipeline_thread
+        if auto_thread is not None and auto_thread.is_alive():
+            auto_thread.join(timeout=0.1)
+            if auto_thread.is_alive():
+                try:
+                    self.root.after(250, self._on_close)
+                except tk.TclError:
+                    pass
+                return
         self._live_unload_driver()
         self._close_runtime_session()
         self._driver_disconnect()

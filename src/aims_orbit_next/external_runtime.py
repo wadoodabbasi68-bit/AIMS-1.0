@@ -196,9 +196,12 @@ class ExternalFeatureRuntime:
 
     @property
     def running(self) -> bool:
-        return self.thread is not None and self.thread.is_alive() and not self.stop_event.is_set()
+        # A stop request does not mean the worker has exited. Keep reporting it
+        # as running until the thread has completed its cleanup/finally block.
+        return self.thread is not None and self.thread.is_alive()
 
     def start(self) -> None:
+        # Never start a second sampler while an earlier worker is still unwinding.
         if self.running:
             return
         if not getattr(self.session, "attached", False):
@@ -210,14 +213,23 @@ class ExternalFeatureRuntime:
         self.thread = threading.Thread(target=self._run, name="AIMS-External-Runtime", daemon=True)
         self.thread.start()
 
-    def stop(self, timeout: float = 3.0) -> None:
+    def stop(self, timeout: float = 8.0) -> bool:
+        """Request shutdown and wait for the worker to finish its own cleanup.
+
+        Returns False when the worker is still alive after ``timeout``. In that
+        case callers must keep the session/channel open and retry later; closing
+        resources underneath a sampling thread risks use-after-close failures.
+        The worker's ``finally`` block owns and closes the UDP socket.
+        """
         self.stop_event.set()
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=max(0.1, timeout))
-        if self.socket:
-            try: self.socket.close()
-            except OSError: pass
-            self.socket = None
+        thread = self.thread
+        if thread is None:
+            return True
+        if thread is threading.current_thread():
+            return False
+        if thread.is_alive():
+            thread.join(timeout=max(0.1, float(timeout)))
+        return not thread.is_alive()
 
     def _notify(self, text: str) -> None:
         folded = text.casefold()

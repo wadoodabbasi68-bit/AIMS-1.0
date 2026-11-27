@@ -28,6 +28,20 @@ class DriverSigningConfigurationTests(unittest.TestCase):
         self.assertIn('AimsOrbitGameRuntime-TestSigning.cer', workflow)
         self.assertIn('AIMS-ORBIT-GameRuntime-x64-Release', workflow)
 
+    def test_workflow_checks_exact_protocol_header_before_build(self):
+        workflow = (ROOT / '.github/workflows/build-driver.yml').read_text(encoding='utf-8')
+        self.assertIn('Verify repository root and required runtime header', workflow)
+        self.assertIn('Wrong/old protocol header', workflow)
+        self.assertIn('Protocol header SHA-256', workflow)
+        self.assertIn('Write-Host "Commit: $env:GITHUB_SHA"', workflow)
+        self.assertIn("driver\\runtime\\include\\AimsOrbitRuntimeProtocol.h", workflow)
+
+    def test_workflow_uses_node24_compatible_actions(self):
+        workflow = (ROOT / '.github/workflows/build-driver.yml').read_text(encoding='utf-8')
+        for action in ('actions/checkout@v7', 'actions/setup-python@v7',
+                       'microsoft/setup-msbuild@v3', 'actions/upload-artifact@v7'):
+            self.assertIn(action, workflow)
+
     def test_local_build_script_disables_implicit_signing(self):
         script = (ROOT / 'build_game_runtime.ps1').read_text(encoding='utf-8')
         self.assertIn('"/p:SignMode=Off"', script)

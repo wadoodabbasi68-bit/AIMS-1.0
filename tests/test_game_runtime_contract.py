@@ -37,12 +37,39 @@ class GameRuntimeContractTests(unittest.TestCase):
         self.assertIn("C_ASSERT(sizeof(AIMS_RUNTIME_RESPONSE) == 66616)", DRIVER)
         self.assertIn("C_ASSERT(sizeof(AIMS_RUNTIME_SHARED_CHANNEL) == 68720)", DRIVER)
 
+    def test_kernel_header_declares_shared_channel_pointer_alias_used_by_driver(self):
+        self.assertRegex(
+            HEADER,
+            r"}\s*AIMS_RUNTIME_SHARED_CHANNEL\s*,\s*\*PAIMS_RUNTIME_SHARED_CHANNEL\s*;",
+        )
+        self.assertIn("PAIMS_RUNTIME_SHARED_CHANNEL Shared;", DRIVER)
+
     def test_driver_discovers_gameassembly_from_image_load_callback(self):
         self.assertIn("PsSetLoadImageNotifyRoutine(AimsImageNotify)", DRIVER)
         self.assertIn("AimsIsGameAssemblyName(FullImageName)", DRIVER)
         self.assertIn("ImageInfo->ImageBase", DRIVER)
         self.assertIn("ImageInfo->ImageSize", DRIVER)
         self.assertIn("PsSetCreateProcessNotifyRoutineEx(AimsProcessNotify, FALSE)", DRIVER)
+
+    def test_file_context_uses_remove_lock_for_inflight_ioctl_lifetime(self):
+        self.assertIn("IO_REMOVE_LOCK RemoveLock", DRIVER)
+        self.assertIn("IoInitializeRemoveLock(&context->RemoveLock", DRIVER)
+        self.assertIn("IoAcquireRemoveLock(&context->RemoveLock, Irp)", DRIVER)
+        self.assertIn("IoReleaseRemoveLock(&context->RemoveLock, Irp)", DRIVER)
+        self.assertIn("IoReleaseRemoveLockAndWait(&context->RemoveLock, Irp)", DRIVER)
+        cleanup = DRIVER[DRIVER.index("if (stack->MajorFunction == IRP_MJ_CLEANUP"):DRIVER.index("static NTSTATUS AimsDeviceControl")]
+        self.assertLess(cleanup.index("IoAcquireRemoveLock(&context->RemoveLock, Irp)"),
+                        cleanup.index("IoReleaseRemoveLockAndWait(&context->RemoveLock, Irp)"))
+
+    def test_channel_resource_lifecycle_is_serialized_with_fast_mutex(self):
+        self.assertIn("FAST_MUTEX ChannelMutex", DRIVER)
+        self.assertIn("ExInitializeFastMutex(&context->ChannelMutex)", DRIVER)
+        dispatch = DRIVER[DRIVER.index("static NTSTATUS AimsDeviceControl"):DRIVER.index("static NTSTATUS AimsUnsupported")]
+        cleanup = DRIVER[DRIVER.index("static NTSTATUS AimsCreateClose"):DRIVER.index("static NTSTATUS AimsDeviceControl")]
+        self.assertIn("ExAcquireFastMutex(&context->ChannelMutex)", dispatch)
+        self.assertIn("ExReleaseFastMutex(&context->ChannelMutex)", dispatch)
+        self.assertIn("ExAcquireFastMutex(&context->ChannelMutex)", cleanup)
+        self.assertIn("ExReleaseFastMutex(&context->ChannelMutex)", cleanup)
 
     def test_driver_only_tracks_gameassembly_loaded_by_robrun(self):
         self.assertIn('L"robrun.exe"', DRIVER)
@@ -124,6 +151,18 @@ class GameRuntimeContractTests(unittest.TestCase):
         self.assertIn("if (g_RobRunProcess != Process)", candidate)
         self.assertLess(candidate.index("KeAcquireSpinLock(&g_GameLock"), candidate.index("if (g_RobRunProcess != Process)"))
         self.assertIn("ObDereferenceObject(Process)", candidate)
+
+
+    def test_new_robrun_process_invalidates_previous_candidate_and_target(self):
+        callback = DRIVER[DRIVER.index("static VOID AimsProcessNotify"):DRIVER.index("static VOID AimsImageNotify")]
+        self.assertIn("oldCandidate = g_GameAssemblyProcess", callback)
+        self.assertIn("oldTarget = g_TargetProcess", callback)
+        self.assertIn("g_GameAssemblyProcess = NULL", callback)
+        self.assertIn("g_TargetProcess = NULL", callback)
+        self.assertIn("g_GameAssemblyBase = 0", callback)
+        self.assertIn("g_TargetModuleBase = 0", callback)
+        self.assertIn("ObDereferenceObject(oldCandidate)", callback)
+        self.assertIn("ObDereferenceObject(oldTarget)", callback)
 
 
 if __name__ == "__main__":

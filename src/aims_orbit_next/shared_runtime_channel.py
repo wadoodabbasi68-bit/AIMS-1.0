@@ -371,27 +371,30 @@ class SharedMemoryRuntimeChannel:
         return bytes(result)
 
     def close(self) -> None:
-        # Unregister causes the driver to stop its worker and unmap/unlock pages
-        # before the user allocation is released.
-        if getattr(self, "_device", None):
-            if getattr(self, "_registered", False):
-                returned = ctypes.c_uint32()
-                self._kernel32.DeviceIoControl(
-                    self._device, IOCTL_UNREGISTER_CHANNEL, None, 0, None, 0,
-                    ctypes.byref(returned), None,
-                )
-                self._registered = False
-            self._kernel32.CloseHandle(self._device)
-            self._device = None
-        if getattr(self, "_buffer", None):
-            self._kernel32.VirtualFree(self._buffer, 0, 0x8000)  # MEM_RELEASE
-            self._buffer = None
-            self._shared = None
-        for attr in ("_request_event", "_response_event"):
-            handle = getattr(self, attr, None)
-            if handle:
-                self._kernel32.CloseHandle(handle)
-                setattr(self, attr, None)
+        # Serialize teardown with _send(): the driver must finish its current
+        # request before the event handles or caller-owned shared buffer vanish.
+        with self._lock:
+            # Unregister causes the driver to stop its worker and unmap/unlock
+            # pages before the user allocation is released.
+            if getattr(self, "_device", None):
+                if getattr(self, "_registered", False):
+                    returned = ctypes.c_uint32()
+                    self._kernel32.DeviceIoControl(
+                        self._device, IOCTL_UNREGISTER_CHANNEL, None, 0, None, 0,
+                        ctypes.byref(returned), None,
+                    )
+                    self._registered = False
+                self._kernel32.CloseHandle(self._device)
+                self._device = None
+            if getattr(self, "_buffer", None):
+                self._kernel32.VirtualFree(self._buffer, 0, 0x8000)  # MEM_RELEASE
+                self._buffer = None
+                self._shared = None
+            for attr in ("_request_event", "_response_event"):
+                handle = getattr(self, attr, None)
+                if handle:
+                    self._kernel32.CloseHandle(handle)
+                    setattr(self, attr, None)
 
     def __enter__(self) -> "SharedMemoryRuntimeChannel":
         return self

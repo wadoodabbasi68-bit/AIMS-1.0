@@ -58,7 +58,11 @@ def parse_dump(path: Path, kind: str):
                 yield (parts[0].strip(), "0x" + parts[-1].upper(), kind, path.name, line_no)
 
 
-def open_database(db_path: Path = DB_PATH) -> sqlite3.Connection:
+def open_database(db_path: Path | None = None) -> sqlite3.Connection:
+    # Resolve DB_PATH at call time so tests and alternate workspaces can
+    # safely redirect the index without using the import-time default.
+    if db_path is None:
+        db_path = DB_PATH
     db_path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db_path)
     con.execute("PRAGMA journal_mode=WAL")
