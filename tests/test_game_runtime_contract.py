@@ -37,6 +37,11 @@ class GameRuntimeContractTests(unittest.TestCase):
         self.assertIn("C_ASSERT(sizeof(AIMS_RUNTIME_RESPONSE) == 66616)", DRIVER)
         self.assertIn("C_ASSERT(sizeof(AIMS_RUNTIME_SHARED_CHANNEL) == 68720)", DRIVER)
 
+    def test_kernel_header_declares_shared_channel_pointer_alias(self):
+        self.assertIn("} AIMS_RUNTIME_SHARED_CHANNEL, *PAIMS_RUNTIME_SHARED_CHANNEL;", HEADER)
+        self.assertIn("PAIMS_RUNTIME_SHARED_CHANNEL Shared;", DRIVER)
+        self.assertIn("_Inout_ PAIMS_RUNTIME_SHARED_CHANNEL Shared)", DRIVER)
+
     def test_driver_discovers_gameassembly_from_image_load_callback(self):
         self.assertIn("PsSetLoadImageNotifyRoutine(AimsImageNotify)", DRIVER)
         self.assertIn("AimsIsGameAssemblyName(FullImageName)", DRIVER)
