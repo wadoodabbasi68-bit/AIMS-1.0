@@ -58,3 +58,9 @@ Then load that driver using the user's existing driver-loading workflow **before
 ## Latest review patch — 2026-11-28
 
 See `PATCH_NOTES_2026-11-28.md` for details. This patch adds a kernel-owned snapshot of user-writable runtime requests before validation/read, closes the robrun/GameAssembly callback ordering race, fixes 64-bit ESP overlay window API declarations and PID rebinding, and restarts automatic attachment after unexpected runtime failure. The current dump audit again passes at 285/285 method RVAs and 21/21 TypeInfo anchors.
+
+## Follow-up: GitHub signing failure report (2026-11-28)
+
+A later Windows Actions run showed that MSBuild successfully compiled `AimsOrbitGameRuntime.sys`, then failed in `SIGNTASK` because the selected signing path did not specify a file digest algorithm (`/fd`). The earlier `SignMode=Off` value was in the wrong MSBuild XML location and therefore did not reliably disable implicit WDK signing.
+
+The follow-up source package corrects this by moving `SignMode=Off` to a project `PropertyGroup`, explicitly setting `FileDigestAlgorithm=sha256`, and passing `/p:SignMode=Off` on the compile command. GitHub Actions then signs in a separate step with `/fd SHA256`, exports the matching public test certificate, and verifies the embedded signature. The updated workflow has been statically reviewed and the local Python test suite passes; it has **not** yet been executed on a Windows WDK runner. The next Actions run is the required confirmation.

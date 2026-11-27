@@ -46,3 +46,11 @@
 ## Not yet validated
 
 This review environment is Linux and does not have the Visual Studio/WDK x64 build toolchain. The `.sys` source has therefore **not** been compiled here. No driver load, kernel callback delivery, live `robrun.exe` attachment, live ESP overlay or real aim-input session is claimed. Those checks still require the documented Windows x64 WDK environment and the matching game build.
+
+## GitHub WDK signing correction (2026-11-28)
+
+- Corrected the `SignMode` placement in `driver/runtime/AimsOrbitGameRuntime.vcxproj`. It is now an MSBuild project property in a `PropertyGroup`, not metadata nested under `DriverSign`.
+- Added `FileDigestAlgorithm=sha256` to the driver's `DriverSign` settings.
+- The local build script and GitHub workflow explicitly pass `/p:SignMode=Off` during compilation so the WDK does not invoke its implicit signing task.
+- The GitHub workflow performs a separate test-sign step using `signtool sign /fd SHA256`, exports the matching public `.cer`, and runs SignTool Authenticode-policy verification (`verify /pa /v`) before uploading the artifact.
+- The CI signature is a temporary development/test signature, not a Microsoft production signature.

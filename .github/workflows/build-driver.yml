@@ -8,6 +8,7 @@ on:
       - 'driver/runtime/**'
       - 'packages.config'
       - 'Directory.Build.props'
+      - 'build_game_runtime.ps1'
       - '.github/workflows/build-driver.yml'
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   build-x64:
-    name: Build WDM x64 driver
+    name: Build and test-sign WDM x64 driver
     runs-on: windows-2025-vs2026
     steps:
       - name: Check out source
@@ -28,31 +29,76 @@ jobs:
         shell: pwsh
         run: nuget restore .\packages.config -PackagesDirectory .\packages\
 
-      - name: Build AimsOrbitGameRuntime.sys
+      - name: Compile AimsOrbitGameRuntime.sys (signing disabled during MSBuild)
         shell: pwsh
         run: |
-          msbuild .\driver\runtime\AimsOrbitGameRuntime.vcxproj `
+          $ErrorActionPreference = 'Stop'
+          & msbuild .\driver\runtime\AimsOrbitGameRuntime.vcxproj `
             /m /t:Clean,Build `
             /p:Configuration=Release `
             /p:Platform=x64 `
+            /p:SignMode=Off `
             /v:minimal `
             /nr:false
-          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild compile failed with exit code $LASTEXITCODE" }
 
-      - name: Verify output and calculate SHA-256
+      - name: Test-sign driver with SHA-256 and export public certificate
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $driver = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.sys'
           if (-not (Test-Path $driver)) { throw "Driver output not found: $driver" }
-          Get-Item $driver | Format-List FullName,Length,LastWriteTime
-          Get-FileHash $driver -Algorithm SHA256 | Format-List
 
-      - name: Upload driver artifact
+          $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signtool = Get-ChildItem -Path $kitsRoot -Filter signtool.exe -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]x64[\\/]signtool\.exe$' } |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (-not $signtool) { throw "x64 signtool.exe was not found under $kitsRoot" }
+
+          $certificate = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject 'CN=AIMS ORBIT CI Test Driver Signing' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -HashAlgorithm SHA256 `
+            -NotAfter (Get-Date).AddYears(1)
+
+          $artifactDir = Join-Path $PWD 'artifacts'
+          New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
+          $certificatePath = Join-Path $artifactDir 'AimsOrbitGameRuntime-TestSigning.cer'
+          Export-Certificate -Cert $certificate -FilePath $certificatePath -Type CERT | Out-Null
+
+          # Trust this ephemeral CI test certificate on the runner so embedded-signature verification can run.
+          Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+          Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
+
+          & $signtool.FullName sign /v /fd SHA256 /sha1 $certificate.Thumbprint /s My $driver
+          if ($LASTEXITCODE -ne 0) { throw "SignTool signing failed with exit code $LASTEXITCODE" }
+
+          & $signtool.FullName verify /pa /v $driver
+          if ($LASTEXITCODE -ne 0) { throw "SignTool Authenticode verification failed with exit code $LASTEXITCODE" }
+
+          Copy-Item $driver $artifactDir
+          $pdb = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.pdb'
+          if (Test-Path $pdb) { Copy-Item $pdb $artifactDir }
+
+          $driverHash = (Get-FileHash $driver -Algorithm SHA256).Hash
+          @(
+            'AIMS ORBIT Game Runtime Driver build report'
+            'Configuration: Release|x64'
+            'Compilation: Passed'
+            'Signing: Test-signed (not production-signed)'
+            'File digest: SHA256'
+            "Certificate subject: $($certificate.Subject)"
+            "Certificate thumbprint: $($certificate.Thumbprint)"
+            'Authenticode signature verification: Passed (/pa)'
+            "Driver SHA-256: $driverHash"
+          ) | Set-Content -Path (Join-Path $artifactDir 'BUILD-AND-SIGN-REPORT.txt') -Encoding utf8
+
+      - name: Upload signed driver, public certificate, and report
         uses: actions/upload-artifact@v4
         with:
           name: AIMS-ORBIT-GameRuntime-x64-Release
-          path: |
-            bin/runtime/Release/AimsOrbitGameRuntime.sys
-            bin/runtime/Release/AimsOrbitGameRuntime.pdb
+          path: artifacts/*
           if-no-files-found: error
           retention-days: 14

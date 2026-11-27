@@ -20,6 +20,10 @@
     <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset><UseDebugLibraries>false</UseDebugLibraries>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <!-- Keep MSBuild from invoking the WDK default test-sign task. The CI workflow signs explicitly below. -->
+  <PropertyGroup>
+    <SignMode>Off</SignMode>
+  </PropertyGroup>
   <PropertyGroup>
     <OutDir>$(ProjectDir)..\..\bin\runtime\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)..\..\obj\runtime\$(Configuration)\</IntDir>
@@ -36,7 +40,7 @@
       <AdditionalOptions>/INTEGRITYCHECK %(AdditionalOptions)</AdditionalOptions>
       <AdditionalDependencies>Wdmsec.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
-    <DriverSign><SignMode>Off</SignMode></DriverSign>
+    <DriverSign><FileDigestAlgorithm>sha256</FileDigestAlgorithm></DriverSign>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="AimsOrbitGameRuntime.c" /></ItemGroup>
   <ItemGroup><ClInclude Include="include\AimsOrbitRuntimeProtocol.h" /></ItemGroup>

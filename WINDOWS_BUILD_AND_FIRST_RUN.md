@@ -34,7 +34,7 @@ Open **Developer PowerShell for Visual Studio 2026 (x64)**, change to the projec
 .\build_game_runtime.ps1 -Configuration Release -Platform x64
 ```
 
-The script builds `driver\runtime\AimsOrbitGameRuntime.vcxproj`, checks that the output exists, and prints its SHA-256.
+The script builds `driver\runtime\AimsOrbitGameRuntime.vcxproj` with `/p:SignMode=Off`, checks that the output exists, and prints its SHA-256. A local build is **unsigned**; the GitHub workflow performs a separate SHA-256 test-signing step and supplies the matching public certificate.
 
 Expected output:
 
