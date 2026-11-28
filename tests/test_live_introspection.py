@@ -101,6 +101,33 @@ class LiveIntrospectionTests(unittest.TestCase):
         hits = analyze_simple_x64_getter(code)
         self.assertEqual([(x.displacement, x.width, x.kind) for x in hits], [(0x120, 4, "dword")])
 
+    def test_immediate_byte_that_looks_like_ret_does_not_terminate_getter_scan(self):
+        # B8 consumes its 4-byte immediate, including the embedded C3 byte.
+        code = bytes.fromhex("B8 C3 00 00 00 48 8B 41 20 C3")
+        hits = analyze_simple_x64_getter(code)
+        self.assertEqual([(x.displacement, x.width, x.kind) for x in hits], [(0x20, 8, "qword")])
+
+    def test_opcode_looking_immediate_bytes_are_not_decoded_as_instructions(self):
+        # The apparent MOV bytes are the immediate of MOV EAX, imm32.
+        code = bytes.fromhex("B8 48 8B 41 20 C3")
+        self.assertEqual(analyze_simple_x64_getter(code), [])
+
+    def test_getter_scanner_handles_endbr64_before_field_load(self):
+        code = bytes.fromhex("F3 0F 1E FA 48 8B 41 30 C3")
+        hits = analyze_simple_x64_getter(code)
+        self.assertEqual([(x.displacement, x.kind) for x in hits], [(0x30, "qword")])
+
+    def test_vector_getter_scanner_recognizes_movaps_field_load(self):
+        code = bytes.fromhex("0F 28 82 80 00 00 00 C3")
+        hits = analyze_simple_x64_getter(code)
+        self.assertEqual([(x.displacement, x.width, x.kind, x.base_register) for x in hits],
+                         [(0x80, 16, "vector128", "rdx")])
+
+    def test_getter_scanner_recognizes_movsxd_dword_field(self):
+        code = bytes.fromhex("48 63 41 28 C3")
+        hits = analyze_simple_x64_getter(code)
+        self.assertEqual([(x.displacement, x.width, x.kind) for x in hits], [(0x28, 4, "dword")])
+
     def test_pe_fingerprint_extracts_imagebase(self):
         image = bytearray(1024)
         image[:2] = b"MZ"

@@ -118,60 +118,269 @@ def typeinfo_va_to_rva(preferred_va: int, pe_image_base: int, image_size: int) -
     return rva
 
 
-def analyze_simple_x64_getter(code: bytes) -> list[GetterFieldCandidate]:
-    """Recognize common direct loads from ``this`` in x64 IL2CPP getters.
+def _decode_modrm_operand(code: bytes, offset: int, rex: int | None, address_override: bool) -> tuple[int, int, str | None, int | None] | None:
+    """Decode the ModRM/SIB/displacement portion of one common x64 instruction.
 
-    For scalar/reference returns, Windows x64 normally passes ``this`` in RCX.
-    For 12/16-byte value-type returns (e.g. Vector3), a hidden return buffer can
-    shift ``this`` to RDX. Both forms are retained as candidates and must be
-    checked against live values before a field is accepted.
+    Returns ``(next_offset, modrm, base_register, displacement)``. Complex
+    SIB-based operands are decoded for instruction length but deliberately do
+    not produce a simple owner+offset candidate.
+    """
+    if offset >= len(code):
+        return None
+    modrm = code[offset]
+    pos = offset + 1
+    mod, rm = modrm >> 6, modrm & 7
+    rex_b = (rex or 0) & 0x01
+    base_register = None
+    displacement = 0
+    has_sib = mod != 3 and rm == 4
+
+    if mod != 3:
+        if has_sib:
+            if pos >= len(code):
+                return None
+            sib = code[pos]
+            pos += 1
+            base = sib & 7
+            if mod == 0 and base == 5:
+                if pos + 4 > len(code):
+                    return None
+                displacement = struct.unpack_from("<i", code, pos)[0]
+                pos += 4
+            elif mod == 1:
+                if pos + 1 > len(code):
+                    return None
+                displacement = struct.unpack_from("<b", code, pos)[0]
+                pos += 1
+            elif mod == 2:
+                if pos + 4 > len(code):
+                    return None
+                displacement = struct.unpack_from("<i", code, pos)[0]
+                pos += 4
+        else:
+            if mod == 0 and rm == 5:
+                if pos + 4 > len(code):
+                    return None
+                displacement = struct.unpack_from("<i", code, pos)[0]
+                pos += 4
+            elif mod == 1:
+                if pos + 1 > len(code):
+                    return None
+                displacement = struct.unpack_from("<b", code, pos)[0]
+                pos += 1
+            elif mod == 2:
+                if pos + 4 > len(code):
+                    return None
+                displacement = struct.unpack_from("<i", code, pos)[0]
+                pos += 4
+            if not rex_b and rm == 1:
+                base_register = "rcx"
+            elif not rex_b and rm == 2:
+                base_register = "rdx"
+    return pos, modrm, base_register, displacement
+
+
+def _decode_x64_instruction(code: bytes, offset: int) -> tuple[int, dict[str, object]] | None:
+    """Decode enough x64 instruction forms to walk ordinary IL2CPP getters.
+
+    This is intentionally a conservative length decoder, not a general-purpose
+    disassembler. Unknown opcodes stop the scan. That is safer than searching
+    arbitrary immediate/displacement bytes for patterns that merely resemble
+    MOV instructions or RET opcodes.
+    """
+    pos = offset
+    prefixes: set[int] = set()
+    rex: int | None = None
+    address_override = False
+    operand_override = False
+    while pos < len(code):
+        byte = code[pos]
+        if byte in (0xF0, 0xF2, 0xF3, 0x2E, 0x36, 0x3E, 0x26, 0x64, 0x65):
+            prefixes.add(byte)
+            pos += 1
+            continue
+        if byte == 0x66:
+            prefixes.add(byte)
+            operand_override = True
+            pos += 1
+            continue
+        if byte == 0x67:
+            prefixes.add(byte)
+            address_override = True
+            pos += 1
+            continue
+        if 0x40 <= byte <= 0x4F:
+            rex = byte
+            pos += 1
+            continue
+        break
+    if pos >= len(code):
+        return None
+
+    opcode = code[pos]
+    pos += 1
+    opcode2: int | None = None
+    if opcode == 0x0F:
+        if pos >= len(code):
+            return None
+        opcode2 = code[pos]
+        pos += 1
+        if opcode2 in range(0x80, 0x90):
+            immediate = 2 if operand_override else 4
+            if pos + immediate > len(code):
+                return None
+            return pos + immediate - offset, {"opcode": (0x0F, opcode2), "prefixes": prefixes}
+        if opcode2 in (0x38, 0x3A):
+            # Three-byte maps are outside the getter subset. Fail closed rather
+            # than guessing their instruction length.
+            return None
+        modrm_opcodes = (
+            set(range(0x10, 0x18)) | set(range(0x28, 0x30)) |
+            set(range(0x40, 0x50)) | set(range(0x54, 0x60)) |
+            {0x1E, 0x1F, 0x2E, 0x2F, 0x6F, 0x7F, 0xAF, 0xB6, 0xB7, 0xBE, 0xBF,
+             0xA3, 0xAB, 0xB3, 0xBB, 0xC2, 0xC7, 0xD6}
+        )
+        if opcode2 not in modrm_opcodes:
+            return None
+        modrm_info = _decode_modrm_operand(code, pos, rex, address_override)
+        if modrm_info is None:
+            return None
+        pos, modrm, base_register, displacement = modrm_info
+        if opcode2 in (0xC2,):
+            if pos + 1 > len(code):
+                return None
+            pos += 1
+        detail = {"opcode": (0x0F, opcode2), "prefixes": prefixes,
+                  "modrm": modrm, "base_register": base_register,
+                  "displacement": displacement, "rex": rex}
+        return pos - offset, detail
+
+    # No-ModRM instructions common in compiler-generated getter prologues.
+    if opcode in (0xC3, 0x90, 0xCC, 0xC9, 0x9C, 0x9D) or 0x50 <= opcode <= 0x5F:
+        return pos - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if opcode == 0xC2:
+        if pos + 2 > len(code):
+            return None
+        return pos + 2 - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if opcode in (0xE8, 0xE9):
+        if pos + 4 > len(code):
+            return None
+        return pos + 4 - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if opcode in (0xEB,) or 0x70 <= opcode <= 0x7F:
+        if pos + 1 > len(code):
+            return None
+        return pos + 1 - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if opcode in (0x68,):
+        immediate = 2 if operand_override else 4
+        if pos + immediate > len(code):
+            return None
+        return pos + immediate - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if opcode in (0x6A,):
+        if pos + 1 > len(code):
+            return None
+        return pos + 1 - offset, {"opcode": (opcode,), "prefixes": prefixes}
+    if 0xB8 <= opcode <= 0xBF:
+        immediate = 8 if rex is not None and (rex & 0x08) else (2 if operand_override else 4)
+        if pos + immediate > len(code):
+            return None
+        return pos + immediate - offset, {"opcode": (opcode,), "prefixes": prefixes}
+
+    # Instructions with a ModRM operand used by normal C/C++ getter code.
+    modrm_opcodes = {
+        0x01, 0x03, 0x09, 0x0B, 0x21, 0x23, 0x29, 0x2B, 0x31, 0x33,
+        0x39, 0x3B, 0x63, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85,
+        0x88, 0x89, 0x8A, 0x8B, 0x8D, 0xC0, 0xC1, 0xC6, 0xC7,
+        0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7, 0xFE, 0xFF,
+    }
+    if opcode not in modrm_opcodes:
+        return None
+    modrm_info = _decode_modrm_operand(code, pos, rex, address_override)
+    if modrm_info is None:
+        return None
+    pos, modrm, base_register, displacement = modrm_info
+    group = (modrm >> 3) & 7
+    immediate = 0
+    if opcode in (0x80, 0x82, 0x83, 0xC0, 0xC1, 0xC6):
+        immediate = 1
+    elif opcode in (0x81, 0xC7):
+        immediate = 2 if operand_override else 4
+    elif opcode == 0xF6 and group in (0, 1):
+        immediate = 1
+    elif opcode == 0xF7 and group in (0, 1):
+        immediate = 2 if operand_override else 4
+    if pos + immediate > len(code):
+        return None
+    pos += immediate
+    detail = {"opcode": (opcode,), "prefixes": prefixes,
+              "modrm": modrm, "base_register": base_register,
+              "displacement": displacement, "rex": rex, "group": group}
+    return pos - offset, detail
+
+
+def analyze_simple_x64_getter(code: bytes) -> list[GetterFieldCandidate]:
+    """Recognize direct owner-relative loads in a conservatively decoded x64 getter.
+
+    The walker respects instruction boundaries and stops at the first decoded RET.
+    It never treats a byte inside an immediate or displacement as an opcode. Only
+    simple RCX/RDX-based loads are returned; callers must still corroborate them
+    against live object data and class/type checks before accepting an offset.
     """
     out: list[GetterFieldCandidate] = []
-    end = min(len(code), 96)
-    # (opcode, disp bytes, width, kind, base register)
-    patterns = [
-        (b"\x48\x8B\x41", 1, 8, "qword", "rcx"),
-        (b"\x48\x8B\x81", 4, 8, "qword", "rcx"),
-        (b"\x48\x8B\x42", 1, 8, "qword", "rdx"),
-        (b"\x48\x8B\x82", 4, 8, "qword", "rdx"),
-        (b"\x8B\x41", 1, 4, "dword", "rcx"),
-        (b"\x8B\x81", 4, 4, "dword", "rcx"),
-        (b"\x8B\x42", 1, 4, "dword", "rdx"),
-        (b"\x8B\x82", 4, 4, "dword", "rdx"),
-        (b"\x0F\x10\x41", 1, 16, "vector128", "rcx"),
-        (b"\x0F\x10\x81", 4, 16, "vector128", "rcx"),
-        (b"\x0F\x10\x42", 1, 16, "vector128", "rdx"),
-        (b"\x0F\x10\x82", 4, 16, "vector128", "rdx"),
-        (b"\xF3\x0F\x10\x41", 1, 4, "float32", "rcx"),
-        (b"\xF3\x0F\x10\x81", 4, 4, "float32", "rcx"),
-        (b"\xF3\x0F\x10\x42", 1, 4, "float32", "rdx"),
-        (b"\xF3\x0F\x10\x82", 4, 4, "float32", "rdx"),
-        (b"\x0F\xB6\x41", 1, 1, "byte", "rcx"),
-        (b"\x0F\xB6\x81", 4, 1, "byte", "rcx"),
-        (b"\x0F\xB6\x42", 1, 1, "byte", "rdx"),
-        (b"\x0F\xB6\x82", 4, 1, "byte", "rdx"),
-    ]
-    for opcode, disp_size, width, kind, base_reg in patterns:
-        i = 0
-        while i + len(opcode) + disp_size <= end:
-            if code[i:i + len(opcode)] == opcode:
-                # Do not also parse the trailing ``8B 41 xx`` bytes of a
-                # preceding ``48 8B 41 xx`` qword load as a second dword load.
-                if opcode in (b"\x8B\x41", b"\x8B\x81", b"\x8B\x42", b"\x8B\x82") and i > 0 and code[i - 1] == 0x48:
-                    i += 1
-                    continue
-                dpos = i + len(opcode)
-                disp = code[dpos] if disp_size == 1 else struct.unpack_from("<i", code, dpos)[0]
-                instruction = code[i:dpos + disp_size]
-                if 0 <= disp <= 0x1000 and disp % min(width, 8) == 0:
-                    out.append(GetterFieldCandidate(
-                        int(disp), width, i, instruction.hex(" "), kind, base_reg
-                    ))
-                i = dpos + disp_size
-            else:
-                i += 1
+    limit = min(len(code), 96)
+    offset = 0
+    while offset < limit:
+        decoded = _decode_x64_instruction(code[:limit], offset)
+        if decoded is None:
+            break
+        length, detail = decoded
+        if length <= 0 or offset + length > limit:
+            break
+        opcode = detail.get("opcode")
+        prefixes = detail.get("prefixes", set())
+        base_register = detail.get("base_register")
+        displacement = detail.get("displacement")
+        modrm = detail.get("modrm")
+        width = 0
+        kind = ""
+        if isinstance(modrm, int) and (modrm >> 6) != 3 and base_register in ("rcx", "rdx"):
+            if opcode == (0x8B,):
+                rex = detail.get("rex")
+                if isinstance(rex, int) and (rex & 0x08):
+                    width, kind = 8, "qword"
+                else:
+                    width, kind = 4, "dword"
+            elif opcode == (0x63,):
+                width, kind = 4, "dword"
+            elif opcode in ((0x0F, 0x10), (0x0F, 0x28)):
+                if opcode == (0x0F, 0x28):
+                    # MOVAPS/MOVAPD always transfers a full 128-bit value.
+                    width, kind = 16, "vector128"
+                elif 0xF3 in prefixes:
+                    width, kind = 4, "float32"
+                elif 0xF2 in prefixes:
+                    width, kind = 8, "float64"
+                else:
+                    width, kind = 16, "vector128"
+            elif opcode == (0x0F, 0xB6):
+                width, kind = 1, "byte"
+            elif opcode == (0x80,) and detail.get("group") == 7:
+                # CMP byte ptr [owner+disp], imm8 is a common bool getter form.
+                width, kind = 1, "byte"
+        if width and isinstance(displacement, int):
+            if 0 <= displacement <= 0x1000 and displacement % min(width, 8) == 0:
+                instruction = code[offset:offset + length]
+                out.append(GetterFieldCandidate(
+                    int(displacement), width, offset, instruction.hex(" "), kind,
+                    str(base_register),
+                ))
+        # A decoded RET is the actual function boundary. Opcode-looking bytes
+        # in operands have already been consumed as part of their instruction.
+        if opcode in ((0xC3,), (0xC2,)):
+            break
+        offset += length
+
     unique: dict[tuple[int, int, str], GetterFieldCandidate] = {}
-    for item in sorted(out, key=lambda v: (v.instruction_offset, v.base_register)):
+    for item in sorted(out, key=lambda value: (value.instruction_offset, value.base_register)):
         unique.setdefault((item.displacement, item.width, item.base_register), item)
     return list(unique.values())
 
@@ -288,7 +497,12 @@ class LiveGameAssemblyInspector:
         if not target_probe.class_name_verified or not target_probe.class_pointer:
             return []
         candidates = self.resolve_getter_candidates([getter_symbol]).get(getter_symbol, [])
-        pointer_candidates = [item for item in candidates if item.width == 8 and item.displacement >= 0]
+        # A normal reference-returning instance getter receives `this` in RCX.
+        # RDX is only expected for hidden structure-return buffers; accepting it
+        # here can mistake an unrelated argument/return slot for the field.
+        pointer_candidates = [item for item in candidates
+                              if item.width == 8 and item.displacement >= 0
+                              and item.base_register == "rcx"]
         if not pointer_candidates:
             return []
         support: dict[int, list[int]] = {item.displacement: [] for item in pointer_candidates}

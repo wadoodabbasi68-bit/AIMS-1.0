@@ -133,6 +133,34 @@ class AimEngineTests(unittest.TestCase):
         self.assertNotIn("head", mapping)
         self.assertIn("head", issues)
 
+
+    def test_sample_json_requires_explicit_team_and_alive_evidence_for_targeting(self):
+        data = {
+            "camera": {
+                "position": {"x": 0, "y": 1.6, "z": 0},
+                "forward": {"x": 0, "y": 0, "z": 1},
+                "right": {"x": 1, "y": 0, "z": 0},
+                "up": {"x": 0, "y": 1, "z": 0},
+                "vertical_fov_deg": 60, "width": 1280, "height": 720,
+            },
+            "characters": [{
+                "id": "unclassified", "position": {"x": 0, "y": 0, "z": 10},
+                "bones": {"head": {"x": 0, "y": 1.7, "z": 10}},
+            }],
+        }
+        frame = sample_frame_from_json(data, self.now)
+        actor = frame.characters[0]
+        self.assertFalse(actor.team_known)
+        self.assertFalse(actor.is_alive_known)
+        result = AimEngine().update(frame, AimConfig(enabled=True), 1 / 60)
+        self.assertIsNone(result.target_id)
+
+    def test_sample_json_rejects_string_boolean_values(self):
+        data = json.loads((ROOT / "data" / "sample_aim_frame.json").read_text(encoding="utf-8"))
+        data["characters"][0]["is_enemy"] = "false"
+        with self.assertRaisesRegex(ValueError, "JSON boolean"):
+            sample_frame_from_json(data, self.now)
+
     def test_sample_json_load(self):
         data = json.loads((ROOT / "data" / "sample_aim_frame.json").read_text(encoding="utf-8"))
         frame = sample_frame_from_json(data, self.now)

@@ -68,7 +68,7 @@ The first-run profile currently enables ESP and aim assist. Aim input is gated b
 
 ## 6. Dump and ABI validation
 
-The source of truth is `data/dumps/AllDumpedRVA.txt` and `data/dumps/TYPEINFO_DUMP.txt`. The curated catalog audit reports **285/285 method RVAs** and **21/21 TypeInfo anchors** matching the supplied dump values and source lines. These are method RVAs and TypeInfo anchors, not universal instance-field offsets; runtime field relationships are validated against the loaded module and live class pointers.
+The source of truth is `data/dumps/AllDumpedRVA.txt` and `data/dumps/TYPEINFO_DUMP.txt`. The curated catalog audit reports **290/290 method RVAs** and **22/22 TypeInfo anchors** matching the supplied dump values and source lines. These are method RVAs and TypeInfo anchors, not universal instance-field offsets; runtime field relationships are validated against the loaded module and live class pointers.
 
 The driver and Python client use shared-memory **ABI v2**: 128 read ranges per batch, a 4096-byte maximum per range, and a 64 KiB batch ceiling. The data plane is bounded and read-only.
 
@@ -78,7 +78,7 @@ Verified in the available build environment:
 
 - Python source compiles.
 - The automated test suite passes.
-- Dump catalog audit passes (285/285 methods; 21/21 TypeInfo anchors).
+- Dump catalog audit passes (290/290 methods; 22/22 TypeInfo anchors).
 - Driver/client ABI sizes match the protocol assertions.
 
 Not verified here:

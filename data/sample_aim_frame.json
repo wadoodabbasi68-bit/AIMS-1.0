@@ -17,9 +17,14 @@
       "position": {"x": 0.55, "y": 0.0, "z": 17.0},
       "velocity": {"x": -0.15, "y": 0.0, "z": 0.0},
       "is_enemy": true,
+      "team_known": true,
       "is_alive": true,
+      "is_alive_known": true,
       "is_engaged": true,
+      "is_engaged_known": true,
       "line_of_sight": true,
+      "line_of_sight_known": true,
+      "velocity_known": true,
       "bones": {
         "head": {"x": 0.55, "y": 1.72, "z": 17.0},
         "neck": {"x": 0.55, "y": 1.53, "z": 17.0},
@@ -35,9 +40,14 @@
       "position": {"x": -1.6, "y": 0.0, "z": 24.0},
       "velocity": {"x": 0.0, "y": 0.0, "z": 0.0},
       "is_enemy": true,
+      "team_known": true,
       "is_alive": true,
+      "is_alive_known": true,
       "is_engaged": false,
+      "is_engaged_known": true,
       "line_of_sight": true,
+      "line_of_sight_known": true,
+      "velocity_known": true,
       "bones": {
         "head": {"x": -1.6, "y": 1.74, "z": 24.0},
         "neck": {"x": -1.6, "y": 1.55, "z": 24.0},
@@ -52,9 +62,13 @@
       "name": "Training Ally",
       "position": {"x": 0.1, "y": 0.0, "z": 8.0},
       "is_enemy": false,
+      "team_known": true,
       "is_alive": true,
+      "is_alive_known": true,
       "is_engaged": true,
+      "is_engaged_known": true,
       "line_of_sight": true,
+      "line_of_sight_known": true,
       "bones": {"head": {"x": 0.1, "y": 1.72, "z": 8.0}}
     }
   ]

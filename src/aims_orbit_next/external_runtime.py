@@ -14,6 +14,7 @@ from pathlib import Path
 import socket
 import threading
 import time
+import uuid
 from dataclasses import replace
 from typing import Callable, Mapping
 
@@ -149,6 +150,49 @@ class Win32Input:
                 raise OSError(ctypes.get_last_error(), "SendInput failed")
 
 
+def _esp_bounds_from_points(root: list[float] | None, bones: Mapping[str, list[float]]) -> list[float] | None:
+    """Build an ESP box from semantic anchors, preferring verified pelvis data.
+
+    If pelvis is not available, use the game CenterPosition as a fallback only
+    when it is clearly below the head. A partial torso-only box is not expanded
+    into an invented full-body box.
+    """
+    head_top = bones.get("head_top") or bones.get("head")
+    pelvis = bones.get("pelvis") or root
+    if head_top is not None and pelvis is not None:
+        top_y, bottom_y = float(head_top[1]), float(pelvis[1])
+        height = bottom_y - top_y
+        # Avoid degenerate boxes when CenterPosition is near the torso/head.
+        if math.isfinite(height) and height >= 18.0:
+            width_points = [bones[name] for name in
+                            ("head", "neck", "upper_chest", "chest", "pelvis") if name in bones]
+            if root is not None:
+                width_points.append(root)
+            xs = [float(point[0]) for point in width_points]
+            center_x = (float(head_top[0]) + float(pelvis[0])) * 0.5
+            spread = max(xs) - min(xs) if xs else 0.0
+            box_width = max(12.0, spread * 1.6, height * 0.34)
+            return [round(center_x - box_width / 2.0, 2), round(top_y, 2),
+                    round(center_x + box_width / 2.0, 2), round(bottom_y, 2)]
+
+    # Fallback: a genuinely extended set of projected joints can still provide
+    # a partial box. Do not use head+neck alone as a fake full-character box.
+    if len(bones) >= 3:
+        torso_keys = ("head_top", "head", "neck", "upper_chest", "chest", "pelvis")
+        points = [bones[name] for name in torso_keys if name in bones]
+        if len(points) >= 3:
+            xs = [float(point[0]) for point in points]
+            ys = [float(point[1]) for point in points]
+            top_y, bottom_y = min(ys), max(ys)
+            height = bottom_y - top_y
+            if height >= 24.0:
+                width = max(12.0, (max(xs) - min(xs)) * 1.6, height * 0.34)
+                center_x = (min(xs) + max(xs)) * 0.5
+                return [round(center_x - width / 2.0, 2), round(top_y, 2),
+                        round(center_x + width / 2.0, 2), round(bottom_y, 2)]
+    return None
+
+
 class ExternalFeatureRuntime:
     """Owns a sampler, motion estimator, aim engine and ESP telemetry publisher."""
 
@@ -179,6 +223,10 @@ class ExternalFeatureRuntime:
         self.activation = ActivationState()
         self.mouse_accumulator = MouseDeltaAccumulator()
         self.sequence = 0
+        # A fresh epoch lets the overlay distinguish a restarted runtime (whose
+        # sequence restarts at 1) from delayed packets belonging to the old run.
+        self.session_epoch = time.monotonic_ns()
+        self.session_id = uuid.uuid4().hex
         self.last_aim_result = None
         self.last_diagnostics = None
         self.last_error = ""
@@ -304,29 +352,14 @@ class ExternalFeatureRuntime:
                 bone_points[str(name)] = [round(projection.screen_x, 2), round(projection.screen_y, 2)]
         head = bone_points.get("head")
         root = [round(root_proj.screen_x, 2), round(root_proj.screen_y, 2)] if root_proj else None
-        if len(bone_points) >= 2:
-            xs = [p[0] for p in bone_points.values()]
-            ys = [p[1] for p in bone_points.values()]
-            top, bottom = min(ys), max(ys)
-            height = max(16.0, bottom - top)
-            min_width = max(10.0, height * 0.12)
-            width = max(max(xs) - min(xs), height * 0.32, min_width)
-            center = (min(xs) + max(xs)) * 0.5
-            bounds = [round(center - width * 0.5, 2), round(top, 2),
-                      round(center + width * 0.5, 2), round(bottom, 2)]
-        elif root and head:
-            height = max(20.0, root[1] - head[1])
-            width = max(12.0, height * 0.38)
-            bounds = [round(root[0] - width / 2, 2), head[1],
-                      round(root[0] + width / 2, 2), root[1]]
-        else:
-            bounds = None
+        bounds = _esp_bounds_from_points(root, bone_points)
         if root is None and head is None and not bone_points:
             return None
         return {
             "id": actor.entity_id, "name": actor.display_name or actor.entity_id,
             "enemy": bool(actor.is_enemy), "team_known": bool(actor.team_known),
-            "alive": bool(actor.is_alive),
+            "alive": bool(actor.is_alive), "alive_known": bool(actor.is_alive_known),
+            "role_category": actor.role_category,
             "distance_m": round((actor.position - frame.camera.position).length(), 2),
             "root": root, "head": head, "bones": bone_points, "bounds": bounds,
             "visible": False, "visibility_known": False,
@@ -342,11 +375,14 @@ class ExternalFeatureRuntime:
         show_allies = bool(self._esp_config.get("show_allies", False))
         show_unclassified = bool(self._esp_config.get("show_unclassified", True))
         for actor in frame.characters[:128]:
-            if not actor.is_alive:
+            # Unknown is not the same as dead. Keep the actor visible in a neutral
+            # style, but never treat an unverified alive flag as aim-eligible.
+            if actor.is_alive_known and not actor.is_alive:
                 continue
             if actor.team_known and not actor.is_enemy and not show_allies:
                 continue
-            if not actor.team_known and not show_unclassified:
+            if (not actor.team_known and actor.role_category == "unknown"
+                    and not show_unclassified):
                 continue
             row = self._project_entity(frame, actor)
             if row is not None:
@@ -354,6 +390,7 @@ class ExternalFeatureRuntime:
         self.sequence += 1
         payload = {
             "type": "aims_frame", "pid": self.pid, "sequence": self.sequence,
+            "session_id": self.session_id, "session_epoch": self.session_epoch,
             "timestamp": time.time(), "screen_width": frame.camera.width,
             "screen_height": frame.camera.height,
             "camera_fov_deg": frame.camera.vertical_fov_deg,

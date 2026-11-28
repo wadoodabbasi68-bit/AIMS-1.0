@@ -107,6 +107,7 @@ class CharacterFrame:
     is_alive_known: bool = True
     is_engaged_known: bool = True
     bone_motion_confidence: Mapping[str, float] = field(default_factory=dict)
+    role_category: str = "unknown"
 
 
 @dataclass(frozen=True)
@@ -602,6 +603,12 @@ def sample_frame_from_json(data: Mapping[str, object], now: float) -> FrameSnaps
             raise ValueError(f"{label} contains non-finite values")
         return v
 
+    def json_bool(raw: Mapping[str, object], key: str, default: bool) -> bool:
+        value = raw.get(key, default)
+        if type(value) is not bool:
+            raise ValueError(f"{key} must be a JSON boolean (true or false)")
+        return value
+
     camera = CameraFrame(
         position=vector(camera_data["position"], "camera.position"),
         forward=vector(camera_data["forward"], "camera.forward"),
@@ -636,24 +643,27 @@ def sample_frame_from_json(data: Mapping[str, object], now: float) -> FrameSnaps
             display_name=str(raw.get("name", "")),
             position=vector(raw["position"], f"{raw.get('id', '?')}.position"),
             bones=bones,
-            is_enemy=bool(raw.get("is_enemy", True)),
-            is_alive=bool(raw.get("is_alive", True)),
-            is_engaged=bool(raw.get("is_engaged", False)),
-            line_of_sight=bool(raw.get("line_of_sight", True)),
+            # Missing classification/validity metadata must never default to an
+            # aim-eligible enemy. The checked-in sample explicitly supplies these.
+            is_enemy=json_bool(raw, "is_enemy", False),
+            is_alive=json_bool(raw, "is_alive", False),
+            is_engaged=json_bool(raw, "is_engaged", False),
+            line_of_sight=json_bool(raw, "line_of_sight", False),
             velocity=vector(raw.get("velocity", {"x": 0, "y": 0, "z": 0}), "velocity"),
-            velocity_known=("velocity" in raw and bool(raw.get("velocity_known", True))),
+            velocity_known=("velocity" in raw and json_bool(raw, "velocity_known", True)),
             sample_time=now,
             bone_velocities=vector_map(raw.get("bone_velocities", {}), "bone_velocities"),
             bone_accelerations=vector_map(raw.get("bone_accelerations", {}), "bone_accelerations"),
             health=(float(raw["health"]) if raw.get("health") is not None else None),
             health_max=(float(raw["health_max"]) if raw.get("health_max") is not None else None),
             role=str(raw.get("role", "")),
-            line_of_sight_known=bool(raw.get("line_of_sight_known", True)),
-            team_known=bool(raw.get("team_known", True)),
-            is_alive_known=bool(raw.get("is_alive_known", True)),
-            is_engaged_known=bool(raw.get("is_engaged_known", True)),
+            line_of_sight_known=json_bool(raw, "line_of_sight_known", "line_of_sight" in raw),
+            team_known=json_bool(raw, "team_known", False),
+            is_alive_known=json_bool(raw, "is_alive_known", "is_alive" in raw),
+            is_engaged_known=json_bool(raw, "is_engaged_known", "is_engaged" in raw),
             bone_motion_confidence={str(k): float(v) for k, v in raw.get("bone_motion_confidence", {}).items()}
                 if isinstance(raw.get("bone_motion_confidence", {}), Mapping) else {},
+            role_category=str(raw.get("role_category", "unknown"))[:24],
         ))
     return FrameSnapshot(camera=camera, characters=actors, sample_time=now,
                          frame_id=int(data.get("frame_id", 1)))
@@ -703,7 +713,11 @@ def config_from_dict(payload: Mapping[str, object]) -> AimConfig:
     values = {key: value for key, value in payload.items() if key in allowed}
     for key in ("enabled", "require_line_of_sight", "sticky_target"):
         if key in values:
-            values[key] = bool(values[key])
+            value = values[key]
+            # bool("false") is True in Python. Reject strings/numbers instead of
+            # silently enabling an option from a malformed or hand-edited profile.
+            if type(value) is not bool:
+                raise ValueError(f"{key} must be a JSON boolean (true or false)")
     for key in ("target_bone", "acquisition_mode", "aim_method", "activation_mode", "activation_key", "smoothing_mode", "target_priority"):
         if key in values:
             values[key] = str(values[key])

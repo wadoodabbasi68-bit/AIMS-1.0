@@ -13,6 +13,28 @@ class ManifestIntegrityTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreaterEqual(checked, 4)
 
+    def test_git_attributes_keep_hashed_text_files_lf_on_windows(self):
+        attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertRegex(
+            attributes,
+            r"(?m)^\*\s+text=auto\s+eol=lf\s*$",
+            "manifest hashes raw bytes, so Git must preserve LF checkout on every OS",
+        )
+
+    def test_manifest_inputs_use_lf_line_endings(self):
+        from audit_manifest import included_files
+
+        crlf_files = [
+            path.relative_to(ROOT).as_posix()
+            for path in included_files(ROOT)
+            if b"\r\n" in path.read_bytes()
+        ]
+        self.assertEqual(
+            crlf_files,
+            [],
+            "Git checkout must preserve LF bytes because manifest hashes raw file contents",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

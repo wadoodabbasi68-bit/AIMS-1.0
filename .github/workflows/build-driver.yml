@@ -16,6 +16,8 @@ on:
       - 'Directory.Build.props'
       - 'build_game_runtime.ps1'
       - '.github/workflows/build-driver.yml'
+      - '.gitattributes'
+      - 'manifest.sha256'
 
 permissions:
   contents: read
@@ -44,6 +46,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Write-Host "Commit: $env:GITHUB_SHA"
           Write-Host "Workspace: $PWD"
+          $eolAttributes = git check-attr eol -- .github/workflows/build-driver.yml driver/runtime/AimsOrbitGameRuntime.c data/dumps/AllDumpedRVA.txt data/dumps/TYPEINFO_DUMP.txt
+          if ($LASTEXITCODE -ne 0) { throw "Unable to inspect Git line-ending attributes" }
+          if (($eolAttributes | Where-Object { $_ -notmatch ': eol: lf$' }).Count -ne 0) {
+            $eolAttributes | ForEach-Object { Write-Host $_ }
+            throw "Manifest inputs must have eol=lf. Ensure .gitattributes is committed and pushed."
+          }
           $headerPath = Join-Path $PWD 'driver\runtime\include\AimsOrbitRuntimeProtocol.h'
           $sourcePath = Join-Path $PWD 'driver\runtime\AimsOrbitGameRuntime.c'
           $projectPath = Join-Path $PWD 'driver\runtime\AimsOrbitGameRuntime.vcxproj'

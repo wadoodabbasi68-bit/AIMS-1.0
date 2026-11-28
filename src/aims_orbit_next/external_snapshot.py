@@ -128,6 +128,22 @@ def _read_many_exact(
     return output
 
 
+def _resolve_heading(look: Vec3 | None, transform_yaw: float | None = None) -> Vec3 | None:
+    """Resolve heading without inventing a zero-yaw or ambiguous-unit fallback."""
+    if look is not None and look.finite() and math.hypot(look.x, look.z) > 0.1:
+        horizontal = math.hypot(look.x, look.z)
+        return Vec3(look.x / horizontal, 0.0, look.z / horizontal)
+    if isinstance(transform_yaw, (int, float)) and math.isfinite(float(transform_yaw)):
+        angle = float(transform_yaw)
+        # Small values are ambiguous: e.g. 1.0 can mean 1 degree or 1 radian.
+        # Use this fallback only when the magnitude proves the source is in
+        # degrees; otherwise wait for the primary LookDirection getter.
+        if abs(angle) > (math.pi * 2.0 + 0.2):
+            angle = math.radians(angle)
+            return Vec3(math.sin(angle), 0.0, math.cos(angle))
+    return None
+
+
 def _floats3(raw: bytes) -> Vec3 | None:
     if len(raw) < 12:
         return None
@@ -171,19 +187,27 @@ def reconstruct_skeleton_points(
         base = index * stride
         local = tuple(float(data[base + quaternion_index + n]) for n in range(4))
         length = float(data[base + length_index])
-        norm = sum(v * v for v in local)
-        if not math.isfinite(norm) or not 0.25 <= norm <= 2.25:
+        norm_sq = sum(v * v for v in local)
+        if not all(math.isfinite(v) for v in local) or not math.isfinite(norm_sq) or not 0.25 <= norm_sq <= 2.25:
             return None
         if not math.isfinite(length) or not 0.0 <= length <= 3.0:
             return None
-        lx, ly, lz, lw = local
+        # Unity pose data can carry small quaternion magnitude drift. Normalize
+        # both local and accumulated rotations before applying them to a bone.
+        local_inv = 1.0 / math.sqrt(norm_sq)
+        lx, ly, lz, lw = (v * local_inv for v in local)
         ax, ay, az, aw = q
-        q = (
+        composed = (
             aw * lx + ax * lw + ay * lz - az * ly,
             aw * ly - ax * lz + ay * lw + az * lx,
             aw * lz + ax * ly - ay * lx + az * lw,
             aw * lw - ax * lx - ay * ly - az * lz,
         )
+        composed_norm_sq = sum(v * v for v in composed)
+        if not math.isfinite(composed_norm_sq) or composed_norm_sq < 1.0e-8:
+            return None
+        composed_inv = 1.0 / math.sqrt(composed_norm_sq)
+        q = tuple(v * composed_inv for v in composed)
         dx, dy, dz = _quat_rotate(q, (0.0, 0.0, length))
         if index > 0:
             px += dx
@@ -249,7 +273,7 @@ class DynamicGetterReader:
         self.inspector = inspector
         self.read_memory = read_memory
         self._candidate_cache: dict[str, list[GetterFieldCandidate]] = {}
-        self._field_cache: dict[tuple[str, tuple[int, ...], str], ValueField | None] = {}
+        self._field_cache: dict[tuple[object, ...], ValueField | None] = {}
 
     def candidates(self, getter_symbol: str) -> list[GetterFieldCandidate]:
         if getter_symbol not in self._candidate_cache:
@@ -316,15 +340,20 @@ class DynamicGetterReader:
         min_support: int = 1,
     ) -> ValueField | None:
         owners = tuple(dict.fromkeys(int(p) for p in owner_objects if _is_ptr(p)))
-        key = (getter_symbol, owners[:16], "unit" if unit_vector else "vector")
+        key = (getter_symbol, owners[:16], "vector", float(bounds), bool(unit_vector), int(min_support))
         if key in self._field_cache:
             return self._field_cache[key]
         raw_candidates = self.candidates(getter_symbol)
-        candidates: list[GetterFieldCandidate] = [c for c in raw_candidates if c.width == 16]
+        # Vector3/Quaternion-like value returns use the x64 hidden return-buffer
+        # convention: the return buffer occupies RCX and `this` is in RDX.
+        candidates: list[GetterFieldCandidate] = [
+            c for c in raw_candidates if c.width == 16 and c.base_register == "rdx"
+        ]
         # Some x64 builds materialize Vector3 as three adjacent MOVSS loads.
         # Accept the first displacement only when the same method contains the
         # matching +4 and +8 loads from the same object register.
-        scalars = [c for c in raw_candidates if c.width == 4 and c.kind == "float32"]
+        scalars = [c for c in raw_candidates if c.width == 4 and c.kind == "float32"
+                   and c.base_register == "rdx"]
         for first in scalars:
             offsets = {c.displacement for c in scalars if c.base_register == first.base_register}
             if first.displacement + 4 in offsets and first.displacement + 8 in offsets:
@@ -333,6 +362,8 @@ class DynamicGetterReader:
                     "float32x3", first.base_register
                 ))
         best: ValueField | None = None
+        best_score: tuple[float, int] | None = None
+        ambiguous = False
         for candidate in candidates:
             read_size = 16 if candidate.width == 16 else 12
             good = 0
@@ -354,8 +385,15 @@ class DynamicGetterReader:
             confidence = good / tested
             row = ValueField(getter_symbol, candidate.displacement, candidate.base_register,
                              candidate.kind, good, tested, confidence, candidate.width)
-            if best is None or (row.confidence, row.support) > (best.confidence, best.support):
-                best = row
+            score = (row.confidence, row.support)
+            if best_score is None or score > best_score:
+                best, best_score, ambiguous = row, score, False
+            elif score == best_score and best is not None and row.displacement != best.displacement:
+                ambiguous = True
+        # Never select an arbitrary field when multiple candidates look equally
+        # plausible. An unresolved bone/camera vector is safer than bad geometry.
+        if ambiguous:
+            best = None
         self._field_cache[key] = best
         return best
 
@@ -363,11 +401,14 @@ class DynamicGetterReader:
         self, getter_symbol: str, owner_objects: Iterable[int], *, min_support: int = 1
     ) -> ValueField | None:
         owners = tuple(dict.fromkeys(int(p) for p in owner_objects if _is_ptr(p)))
-        key = (getter_symbol, owners[:16], "quaternion")
+        key = (getter_symbol, owners[:16], "quaternion", int(min_support))
         if key in self._field_cache:
             return self._field_cache[key]
-        candidates = [c for c in self.candidates(getter_symbol) if c.width == 16]
+        candidates = [c for c in self.candidates(getter_symbol)
+                      if c.width == 16 and c.base_register == "rdx"]
         best: ValueField | None = None
+        best_score: tuple[float, int] | None = None
+        ambiguous = False
         for candidate in candidates:
             good = 0
             raw_values = self._read_many([(owner + candidate.displacement, 16) for owner in owners])
@@ -382,8 +423,13 @@ class DynamicGetterReader:
                 continue
             row = ValueField(getter_symbol, candidate.displacement, candidate.base_register,
                              "quaternion", good, len(owners), good / len(owners), 16)
-            if best is None or (row.confidence, row.support) > (best.confidence, best.support):
-                best = row
+            score = (row.confidence, row.support)
+            if best_score is None or score > best_score:
+                best, best_score, ambiguous = row, score, False
+            elif score == best_score and best is not None and row.displacement != best.displacement:
+                ambiguous = True
+        if ambiguous:
+            best = None
         self._field_cache[key] = best
         return best
 
@@ -393,13 +439,17 @@ class DynamicGetterReader:
         min_unique: int = 1,
     ) -> ValueField | None:
         owners = tuple(dict.fromkeys(int(p) for p in owner_objects if _is_ptr(p)))
-        key = (getter_symbol, owners[:16], f"scalar:{kind}:{minimum}:{maximum}")
+        key = (getter_symbol, owners[:16], "scalar", kind, float(minimum), float(maximum), int(min_unique))
         if key in self._field_cache:
             return self._field_cache[key]
         widths = {"int": {4}, "bool": {1, 4}, "float": {4}, "pointer": {8}}
-        candidates = [c for c in self.candidates(getter_symbol) if c.width in widths.get(kind, {4})]
+        # Scalar/reference/bool getters use the ordinary x64 `this` register.
+        # Do not use RDX candidates for these signatures.
+        candidates = [c for c in self.candidates(getter_symbol)
+                      if c.width in widths.get(kind, {4}) and c.base_register == "rcx"]
         best: ValueField | None = None
-        best_score = (-1.0, -1, -1)
+        best_score: tuple[float, int, int] | None = None
+        ambiguous = False
         for candidate in candidates:
             values: list[float] = []
             raw_values = self._read_many([(owner + candidate.displacement, candidate.width) for owner in owners])
@@ -423,8 +473,12 @@ class DynamicGetterReader:
             row = ValueField(getter_symbol, candidate.displacement, candidate.base_register,
                              candidate.kind, len(values), len(owners), confidence, candidate.width)
             score = (row.confidence, unique, row.support)
-            if score > best_score:
-                best, best_score = row, score
+            if best_score is None or score > best_score:
+                best, best_score, ambiguous = row, score, False
+            elif score == best_score and best is not None and row.displacement != best.displacement:
+                ambiguous = True
+        if ambiguous:
+            best = None
         self._field_cache[key] = best
         return best
 
@@ -564,12 +618,9 @@ class SkeletonLayoutResolver:
     @staticmethod
     def _semantic_groups(values: Mapping[str, int], count: int) -> list[tuple[int, int, int, int]]:
         """Build only complete, distinct semantic index groups from live getters."""
-        candidates = [
-            (values["head"], values["neck"], values["spine3"], values["spine2"]),
-            (values["head"], values["neck"], values["spine2"], values["root"]),
-        ]
+        candidates = [(values["head"], values["neck"], values["spine3"], values["spine2"])]
         if "head2" in values:
-            candidates.insert(1, (values["head2"], values["neck"], values["spine3"], values["spine2"]))
+            candidates.append((values["head2"], values["neck"], values["spine3"], values["spine2"]))
         return [group for group in candidates
                 if len(set(group)) == 4 and all(isinstance(index, int) and 0 <= index < count for index in group)]
 
@@ -589,7 +640,7 @@ class SkeletonLayoutResolver:
         config_class = self._probe_config_class()
         if not config_class:
             return []
-        layouts: dict[tuple[int, int], SkeletonLayout] = {}
+        layouts_by_skeleton: dict[int, dict[int, SkeletonLayout]] = {}
         for skeleton in dict.fromkeys(int(p) for p in skeleton_objects if _is_ptr(p)):
             body = _read_exact(self.read_memory, skeleton, 0x180)
             if body is None:
@@ -602,7 +653,9 @@ class SkeletonLayoutResolver:
                 if klass_raw is None or struct.unpack("<Q", klass_raw)[0] != config_class:
                     continue
                 values = self._config_values(config_ptr)
-                required = ("count", "stride", "quaternion", "length", "head", "neck", "spine2", "spine3", "root")
+                # RootIndex is optional. It is only used to add a pelvis marker;
+                # the required head/neck/spine indices are sufficient for a rig.
+                required = ("count", "stride", "quaternion", "length", "head", "neck", "spine2", "spine3")
                 if not all(key in values for key in required):
                     continue
                 count, stride = values["count"], values["stride"]
@@ -647,9 +700,10 @@ class SkeletonLayoutResolver:
                         head2_index=values.get("head2"),
                         legs_index=values.get("legs"),
                     )
-                    key = (skeleton, array_ptr)
-                    layouts[key] = layout
-        return list(layouts.values())
+                    layouts_by_skeleton.setdefault(skeleton, {})[array_ptr] = layout
+        # Multiple distinct arrays with the same shape and plausible pose data are
+        # ambiguous. Do not let dict insertion order choose a random rig buffer.
+        return [next(iter(rows.values())) for rows in layouts_by_skeleton.values() if len(rows) == 1]
 
     def _decode_pose_array(
         self, layout: SkeletonLayout, current_array: int, header: bytes | None,
@@ -993,9 +1047,28 @@ class ExternalSnapshotSampler:
         characters = tuple(dict.fromkeys(int(x) for x in characters if _is_ptr(int(x))))
         if not characters:
             self.local_character = None
+            self._known_character_objects.clear()
+            self.role_by_character.clear()
+            self.names_by_id.clear()
+            self._transform_by_character.clear()
+            self._replicated_by_character.clear()
+            self._private_by_character.clear()
+            self._health_by_character.clear()
+            self._skeleton_layout_by_obj.clear()
+            self.skeleton_layouts = []
             return
         newly_seen = tuple(x for x in characters if x not in self._known_character_objects)
-        self._known_character_objects.update(characters)
+        active = set(characters)
+        # Trim every per-character cache to the active roster so stale object
+        # addresses cannot survive a round transition or be mistaken for a new actor.
+        for cache in (self._transform_by_character, self._replicated_by_character,
+                      self._private_by_character, self._health_by_character,
+                      self.role_by_character):
+            for stale in set(cache) - active:
+                cache.pop(stale, None)
+        # Track only the current roster so an object address reused in a later
+        # round is treated as newly discovered and gets its links revalidated.
+        self._known_character_objects = active
 
         # Refresh independently changing object links in read batches. This avoids
         # one shared-memory round-trip per player for each pointer hop.
@@ -1033,26 +1106,36 @@ class ExternalSnapshotSampler:
         if newly_seen or now - getattr(self, "_last_role_refresh", 0.0) >= 2.0:
             role_scope = characters if not newly_seen else tuple(dict.fromkeys((*newly_seen, *characters)))
             refreshed_roles = self._resolve_roles(role_scope)
-            self.role_by_character.update(refreshed_roles)
+            # Replace the current roster's classification. Keeping old entries
+            # can misclassify an actor after role changes or address reuse.
+            self.role_by_character = {
+                character: refreshed_roles.get(character, "unknown")
+                for character in characters
+            }
             self._last_role_refresh = now
         # Resolving names currently requires a bounded heap scan (up to 64 MiB).
         # Do it on roster changes or at a relaxed refresh interval, not every 2 s.
         last_name_refresh = getattr(self, "_last_name_refresh", now)
         if (now - last_name_refresh >= 15.0
                 or (newly_seen and now - last_name_refresh >= 3.0)):
-            self.names_by_id.update(self._resolve_names())
+            self.names_by_id = self._resolve_names()
             self._last_name_refresh = now
 
         if self._skeleton_link:
             skeleton_by_character = self._pointer_map(characters, self._skeleton_link.displacement)
-            new_skeletons = [
-                pointer for pointer in skeleton_by_character.values()
-                if pointer not in self._skeleton_layout_by_obj
-            ]
-            if new_skeletons:
-                for layout in self.skeleton_resolver.resolve(new_skeletons):
+            current_skeletons = set(skeleton_by_character.values())
+            # Drop entries for objects no longer in the active roster. This also
+            # prevents reusing stale layouts when the game recycles an address.
+            self._skeleton_layout_by_obj = {
+                pointer: layout for pointer, layout in self._skeleton_layout_by_obj.items()
+                if pointer in current_skeletons
+            }
+            unresolved = [pointer for pointer in current_skeletons
+                          if pointer not in self._skeleton_layout_by_obj]
+            if unresolved:
+                for layout in self.skeleton_resolver.resolve(unresolved):
                     self._skeleton_layout_by_obj[layout.skeleton_object] = layout
-                self.skeleton_layouts = list(self._skeleton_layout_by_obj.values())
+            self.skeleton_layouts = list(self._skeleton_layout_by_obj.values())
 
         transform_objects = tuple(dict.fromkeys(self._transform_by_character.values()))
         replicated_objects = tuple(dict.fromkeys(self._replicated_by_character.values()))
@@ -1078,7 +1161,13 @@ class ExternalSnapshotSampler:
     def _best_link(links):
         if not links:
             return None
-        return sorted(links, key=lambda x: (-x.support_count, x.displacement))[0]
+        ranked = sorted(links, key=lambda x: (-x.support_count, x.displacement))
+        # Two different displacements with identical corroboration are not a
+        # ranking problem; they are an unresolved offset. Fail closed.
+        if len(ranked) > 1 and ranked[0].support_count == ranked[1].support_count \
+                and ranked[0].displacement != ranked[1].displacement:
+            return None
+        return ranked[0]
 
     def _choose_camera(self) -> int | None:
         link = self._best_link(self.report.camera_links)
@@ -1153,12 +1242,26 @@ class ExternalSnapshotSampler:
         )
         if field is None:
             return None, None
-        # Use the first candidate whose field is in a plausible Unity vertical-FOV range.
+        # scan_pointer_instances can return UI, preview and scene cameras. Without
+        # a verified BattleCameraModel -> Unity Camera object link, choosing the
+        # first plausible camera is nondeterministic and can silently use a UI FOV.
+        # Accept only a unanimous/near-unanimous value set; otherwise use the
+        # configured viewport FOV and leave a diagnostic rather than guessing.
+        readings: list[tuple[int, float]] = []
         for camera in scan.instances:
             value = self.getters.read_scalar(camera, field, kind="float")
-            if isinstance(value, float) and 10.0 <= value <= 170.0:
-                return field, camera
-        return None, None
+            if isinstance(value, float) and math.isfinite(value) and 10.0 <= value <= 170.0:
+                readings.append((camera, value))
+        if not readings:
+            return None, None
+        median = sorted(value for _, value in readings)[len(readings) // 2]
+        consistent = [(camera, value) for camera, value in readings if abs(value - median) <= 0.5]
+        if len(consistent) != len(readings):
+            self.warnings.append(
+                "Multiple Unity Camera FOV values disagree; no battle camera link is verified, so configured FOV is used."
+            )
+            return None, None
+        return field, consistent[0][0]
 
     @staticmethod
     def _team_from_role(role: str) -> str | None:
@@ -1171,10 +1274,60 @@ class ExternalSnapshotSampler:
             return "robber"
         return None
 
+    @staticmethod
+    def _role_category(role: str) -> str:
+        token = "".join(ch for ch in str(role).casefold() if ch.isalnum())
+        if token in {"cop", "police", "officer", "law", "lawenforcement"}:
+            return "cop"
+        if token in {"robber", "criminal", "thief", "burglar", "heister"}:
+            return "criminal"
+        # The game exposes IsCitizen separately from IsCivilian. Both are
+        # neutral ESP categories; neither is treated as an opposing team.
+        if token in {"civilian", "citizen", "bystander"}:
+            return "civilian"
+        if token in {"prisoner", "inmate"}:
+            return "prisoner"
+        return "unknown"
+
+    @staticmethod
+    def _classify_role_flags(flags: Mapping[str, bool | None]) -> str:
+        """Classify from explicit flags; tolerate missing neutral-role getters.
+
+        The two faction flags are required to identify a team. Civilian/prisoner
+        getters are optional for enemy detection: when both faction flags are false
+        and neutral flags are unavailable, the result remains unknown rather than
+        guessing a civilian role.
+        """
+        cop = flags.get("cop")
+        robber = flags.get("robber")
+        if type(cop) is not bool or type(robber) is not bool:
+            return "unknown"
+        civilian = flags.get("civilian")
+        prisoner = flags.get("prisoner")
+        citizen = flags.get("citizen") is True
+        if cop and robber:
+            return "unknown"
+        if cop:
+            if civilian is True or prisoner is True:
+                return "unknown"
+            return "cop"
+        if robber:
+            if civilian is True or prisoner is True:
+                return "unknown"
+            return "robber"
+        if civilian is True and prisoner is True:
+            return "unknown"
+        if civilian is True:
+            return "civilian"
+        if prisoner is True:
+            return "prisoner"
+        if citizen and (civilian is False or civilian is None) and prisoner is not True:
+            return "citizen"
+        return "unknown"
+
     def _resolve_roles(self, characters: Iterable[int]) -> dict[int, str]:
-        # Rebuild the same replicated role relationship as RRTool, but infer each
-        # object hop from this build's getter bytes and verified TypeInfo anchors.
-        char_anchor = "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo"
+        # Resolve the role wrapper using the concrete generic implementation first;
+        # interface TypeInfo can identify the interface, not the concrete object.
         data_link = self._best_class_link(
             characters, "BattleCharacterModel.get_Data", "Models.Data.BattleCharacterData_TypeInfo"
         )
@@ -1184,54 +1337,81 @@ class ExternalSnapshotSampler:
             "Models.Data.BattleCharacterCommonData_TypeInfo"
         )
         common_by_character = self._nested_object_link_map(data_by_character, common_link)
-        role_link = self._best_class_link(
-            common_by_character.values(), "BattleCharacterCommonData.get_Role",
-            "Models.Models.PrimitiveModel.IPrimitiveModel_PlayerRoleDescription__TypeInfo"
-        )
-        if not role_link:
+        role_link = None
+        for role_type in (
+            "Models.Models.PrimitiveModel.PrimitiveModel_PlayerRoleDescription__TypeInfo",
+            "Models.Models.PrimitiveModel.IPrimitiveModel_PlayerRoleDescription__TypeInfo",
+            "Models.References.Battle.PlayerRoleDescription_TypeInfo",
+        ):
             role_link = self._best_class_link(
-                common_by_character.values(), "BattleCharacterCommonData.get_Role",
-                "Models.References.Battle.PlayerRoleDescription_TypeInfo"
+                common_by_character.values(), "BattleCharacterCommonData.get_Role", role_type
             )
+            if role_link:
+                break
         role_objects = self._nested_object_link_map(common_by_character, role_link)
-        role_class_probe = next((a for a in self.inspector.anchors
-                                 if a.symbol == "Models.References.Battle.PlayerRoleDescription_TypeInfo"), None)
-        if role_class_probe is None:
+
+        description_anchor = next((a for a in self.inspector.anchors
+                                   if a.symbol == "Models.References.Battle.PlayerRoleDescription_TypeInfo"), None)
+        if description_anchor is None:
+            self.warnings.append("PlayerRoleDescription TypeInfo is unavailable; roles remain unknown.")
             return {}
-        role_probe = self.inspector.probe_anchor(role_class_probe)
-        if not role_probe.class_name_verified or not role_probe.class_pointer:
+        description_probe = self.inspector.probe_anchor(description_anchor)
+        if not description_probe.class_name_verified or not description_probe.class_pointer:
+            self.warnings.append("PlayerRoleDescription class pointer is not verified; roles remain unknown.")
             return {}
-        resolved: dict[int, str] = {}
-        for character, role_obj in role_objects.items():
-            # The primitive/reference wrapper is scanned for a pointer to the
-            # separately class-verified PlayerRoleDescription object.
-            body = _read_exact(self.session.read_address, role_obj, 0x100)
+
+        description_by_character: dict[int, int] = {}
+        for character, role_object in role_objects.items():
+            body = _read_exact(self.session.read_address, role_object, 0x100)
             if body is None:
                 continue
-            description = None
+            # Some builds return PlayerRoleDescription directly; others wrap it
+            # in PrimitiveModel<T>. Accept only a pointer with the exact verified
+            # class pointer, not the first printable string in the object.
+            if struct.unpack_from("<Q", body, 0)[0] == description_probe.class_pointer:
+                description_by_character[int(character)] = role_object
+                continue
             for off in range(0x10, len(body) - 7, 8):
                 ptr = struct.unpack_from("<Q", body, off)[0]
                 if not _is_ptr(ptr):
                     continue
                 klass = _read_exact(self.session.read_address, ptr, 8)
-                if klass and struct.unpack("<Q", klass)[0] == role_probe.class_pointer:
-                    description = ptr
+                if klass and struct.unpack("<Q", klass)[0] == description_probe.class_pointer:
+                    description_by_character[int(character)] = ptr
                     break
-            if description is None and struct.unpack_from("<Q", body, 0)[0] == role_probe.class_pointer:
-                description = role_obj
-            if description is None:
-                continue
-            desc_body = _read_exact(self.session.read_address, description, 0x100)
-            if desc_body is None:
-                continue
-            for off in range(0x10, len(desc_body) - 7, 8):
-                ptr = struct.unpack_from("<Q", desc_body, off)[0]
-                if not _is_ptr(ptr):
-                    continue
-                name = self._read_il2cpp_string(ptr)
-                if name and name.isprintable() and len(name) <= 48:
-                    resolved[int(character)] = name.casefold()
-                    break
+
+        descriptions = tuple(dict.fromkeys(description_by_character.values()))
+        if not descriptions:
+            return {}
+        getter_names = {
+            "citizen": "PlayerRoleDescription.get_IsCitizen",
+            "civilian": "PlayerRoleDescription.get_IsCivilian",
+            "cop": "PlayerRoleDescription.get_IsCop",
+            "prisoner": "PlayerRoleDescription.get_IsPrisoner",
+            "robber": "PlayerRoleDescription.get_IsRobber",
+        }
+        flag_values: dict[str, dict[int, bool]] = {}
+        for flag, getter in getter_names.items():
+            field = self.getters.resolve_scalar_field(
+                getter, descriptions, kind="bool", minimum=0, maximum=1, min_unique=1,
+            )
+            if field is not None:
+                flag_values[flag] = self.getters.read_scalar_many(descriptions, field, kind="bool")
+        resolved: dict[int, str] = {}
+        # Cop/robber are the two faction-defining flags. Requiring optional
+        # civilian/prisoner getters as well caused otherwise valid faction data
+        # to become wholly unknown when one neutral getter was absent in a build.
+        if not all(flag in flag_values for flag in ("cop", "robber")):
+            self.warnings.append("Cop/robber role getters could not both be resolved; team classification remains unknown.")
+            return {character: "unknown" for character in description_by_character}
+        if not all(flag in flag_values for flag in ("civilian", "prisoner")):
+            self.warnings.append("A neutral-role getter is unavailable; faction classification remains usable, but some neutral roles may be unknown.")
+        for character, description in description_by_character.items():
+            flags = {
+                name: values.get(description)
+                for name, values in flag_values.items()
+            }
+            resolved[character] = self._classify_role_flags(flags)
         return resolved
 
     def _resolve_names(self) -> dict[int, str]:
@@ -1253,8 +1433,12 @@ class ExternalSnapshotSampler:
             "BattleCharacterSlotModel.get_EntityId", slots, kind="int",
             minimum=0, maximum=2**31 - 1, min_unique=1,
         )
-        nickname_candidates = self.getters.candidates("BattleCharacterSlotModel.get_Nickname")
-        string_field = next((c for c in nickname_candidates if c.width == 8), None)
+        nickname_candidates = [
+            c for c in self.getters.candidates("BattleCharacterSlotModel.get_Nickname")
+            if c.width == 8 and c.base_register == "rcx"
+        ]
+        nickname_offsets = {candidate.displacement for candidate in nickname_candidates}
+        string_field = nickname_candidates[0] if len(nickname_offsets) == 1 and nickname_candidates else None
         if id_field is None or string_field is None:
             self.warnings.append("Slot name/EntityId getters could not be resolved from live method bytes.")
             return {}
@@ -1343,15 +1527,10 @@ class ExternalSnapshotSampler:
 
     def _character_look(self, character: int) -> Vec3 | None:
         look = self.getters.read_vector(character, self.look_field)
-        if look is not None and look.length() > 0.1:
-            return look
         transform = self._transform_by_character.get(character)
-        if transform and self.transform_yaw_field:
-            yaw = self.getters.read_scalar(transform, self.transform_yaw_field, kind="float")
-            if isinstance(yaw, float) and math.isfinite(yaw):
-                angle = math.radians(yaw) if abs(yaw) > (math.pi * 2.0 + 0.2) else yaw
-                return Vec3(math.sin(angle), 0.0, math.cos(angle))
-        return None
+        yaw = (self.getters.read_scalar(transform, self.transform_yaw_field, kind="float")
+               if transform and self.transform_yaw_field else None)
+        return _resolve_heading(look, yaw)
 
     def _camera_frame(self, sample_time: float) -> CameraFrame | None:
         if not self.camera_object:
@@ -1397,7 +1576,10 @@ class ExternalSnapshotSampler:
         layout = self._skeleton_layout_by_obj.get(skeleton)
         if layout is None:
             return {}
-        yaw = math.atan2(look.x, look.z) if look and look.length() > 0.1 else 0.0
+        heading = _resolve_heading(look)
+        if heading is None:
+            return {}
+        yaw = math.atan2(heading.x, heading.z)
         points = self.skeleton_resolver.read_points(layout, position, yaw)
         if points is None:
             return {}
@@ -1438,7 +1620,7 @@ class ExternalSnapshotSampler:
         # 128-range shared-memory batches instead of issuing one request per actor.
         direct_positions = self.getters.read_vector_many(characters, self.position_field)
         velocity_by_character = self.getters.read_vector_many(characters, self.velocity_field)
-        look_by_character = self.getters.read_vector_many(characters, self.look_field)
+        raw_look_by_character = self.getters.read_vector_many(characters, self.look_field)
         id_by_character = self.getters.read_scalar_many(characters, self.id_field, kind="int")
         dead_by_character = self.getters.read_scalar_many(characters, self.dead_field, kind="bool")
 
@@ -1471,7 +1653,7 @@ class ExternalSnapshotSampler:
         )
 
         position_by_character: dict[int, Vec3] = {}
-        look_by_character: dict[int, Vec3 | None] = {}
+        resolved_look_by_character: dict[int, Vec3 | None] = {}
         for pointer in characters:
             position = direct_positions.get(pointer)
             if position is None:
@@ -1486,14 +1668,12 @@ class ExternalSnapshotSampler:
             if position is None:
                 continue
             position_by_character[pointer] = position
-            look = look_by_character.get(pointer)
+            # Preserve the batch-read look vectors. Previously this local map
+            # shadowed the batch result, silently discarding every valid getter read.
+            look = raw_look_by_character.get(pointer)
             transform = self._transform_by_character.get(pointer)
-            if (look is None or look.length() <= 0.1) and transform:
-                yaw = yaw_by_transform.get(transform)
-                if isinstance(yaw, float) and math.isfinite(yaw):
-                    angle = math.radians(yaw) if abs(yaw) > (math.pi * 2.0 + 0.2) else yaw
-                    look = Vec3(math.sin(angle), 0.0, math.cos(angle))
-            look_by_character[pointer] = look
+            transform_yaw = yaw_by_transform.get(transform) if transform else None
+            resolved_look_by_character[pointer] = _resolve_heading(look, transform_yaw)
 
         # Skeleton float[] pointers, array headers and normal-sized pose payloads
         # are read in cohorts. The session splits each cohort at the negotiated
@@ -1504,9 +1684,15 @@ class ExternalSnapshotSampler:
             layout = self._skeleton_layout_by_obj.get(skeleton) if skeleton else None
             if layout is None:
                 continue
-            look = look_by_character.get(pointer)
-            yaw = math.atan2(look.x, look.z) if look and look.length() > 0.1 else 0.0
+            look = resolved_look_by_character.get(pointer)
+            if look is None or not look.finite() or math.hypot(look.x, look.z) <= 0.1:
+                continue
+            yaw = math.atan2(look.x, look.z)
             bone_jobs.append((pointer, layout, position, yaw))
+        if self.skeleton_layouts and position_by_character and not bone_jobs:
+            warning = "Character heading unavailable; skeleton world positions omitted instead of assuming yaw zero."
+            if warning not in self.warnings:
+                self.warnings.append(warning)
         pose_rows = self.skeleton_resolver.read_points_many(
             [(layout, position, yaw) for _, layout, position, yaw in bone_jobs]
         )
@@ -1533,7 +1719,7 @@ class ExternalSnapshotSampler:
             entity_id = str(entity_id_value if isinstance(entity_id_value, int) else f"0x{pointer:X}")
             dead_value = dead_by_character.get(pointer)
             alive_known = dead_value is not None
-            alive = not bool(dead_value) if alive_known else True
+            alive = not bool(dead_value) if alive_known else False
             health_object = self._health_by_character.get(pointer)
             health = health_by_object.get(health_object) if health_object else None
             health_max = health_max_by_object.get(health_object) if health_object else None
@@ -1551,6 +1737,7 @@ class ExternalSnapshotSampler:
                 velocity_known=self.velocity_field is not None and pointer in velocity_by_character, sample_time=now,
                 health=health if isinstance(health, float) else None,
                 health_max=health_max if isinstance(health_max, float) else None, role=role,
+                role_category=self._role_category(role),
             ))
         frame = FrameSnapshot(camera, characters_out, now, frame_id)
         diagnostics = SamplingDiagnostics(

@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
 
-from telemetry import parse_frame, angular_fov_to_pixels, TelemetryFrame, EspEntity
+from telemetry import parse_frame, angular_fov_to_pixels, TelemetryFrame, EspEntity, TelemetrySessionCursor
 
 UDP_HOST = "127.0.0.1"
 UDP_PORT = 38631
@@ -52,6 +52,9 @@ class WinOverlay:
             "show_allies": False, "fov_radius_deg": 8.0,
         }
         self.frame: TelemetryFrame | None = None
+        self._active_pid = int(pid) if pid else None
+        self._cursor = TelemetrySessionCursor(pid)
+        self._last_sequence = -1
         self._last_frame_perf = 0.0
         self._telemetry_hz = 0.0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -121,8 +124,14 @@ class WinOverlay:
             except BlockingIOError: break
             try:
                 parsed = parse_frame(data)
-                if self.pid is None or parsed.pid == self.pid:
-                    if newest is None or parsed.sequence > newest.sequence: newest = parsed
+                if self.pid is not None and parsed.pid != self.pid:
+                    continue
+                if self._active_pid is None:
+                    self._active_pid = parsed.pid
+                    self._cursor.pid = parsed.pid
+                if parsed.pid != self._active_pid or not self._cursor.accept(parsed):
+                    continue
+                newest = parsed
             except (ValueError, KeyError, TypeError):
                 continue
         if newest is not None:
@@ -133,6 +142,7 @@ class WinOverlay:
                     measured = 1.0 / interval
                     self._telemetry_hz = measured if self._telemetry_hz <= 0 else (0.8 * self._telemetry_hz + 0.2 * measured)
             self._last_frame_perf = now_perf
+            self._last_sequence = newest.sequence
             self.frame = newest
 
     def _line(self, a, b, color="#42f5a7", width=2):
@@ -155,13 +165,21 @@ class WinOverlay:
 
     def _draw_entity(self, e: EspEntity, w: int, h: int):
         cfg = self.config
-        if not e.alive:
+        if e.alive_known and not e.alive:
             return
         if e.team_known and not e.enemy and not cfg.get("show_allies", False):
             return
-        if not e.team_known and not cfg.get("show_unclassified", True):
+        if (not e.team_known and e.role_category == "unknown"
+                and not cfg.get("show_unclassified", True)):
             return
-        color = ("#ff625d" if e.enemy else "#54c8ff") if e.team_known else "#aab4c0"
+        role_colors = {
+            "cop": "#54c8ff", "criminal": "#ff625d",
+            "civilian": "#f2c66d", "prisoner": "#b69cff",
+        }
+        color = (("#ff625d" if e.enemy else "#54c8ff") if e.team_known
+                 else role_colors.get(e.role_category, "#aab4c0"))
+        if not e.alive_known:
+            color = "#aab4c0"
         if e.visibility_known and not e.visible:
             color = "#e2a64c"
         if e.bounds and cfg.get("show_glow", False):
@@ -188,7 +206,7 @@ class WinOverlay:
         anchor = e.head or e.root
         if anchor and label_parts:
             self.canvas.create_text(anchor.x, anchor.y-16, text="  ".join(label_parts), fill="white", font=("Segoe UI", 9, "bold"), anchor="s")
-        if e.bounds and cfg.get("show_health", True) and e.health is not None and e.health_max:
+        if e.alive_known and e.alive and e.bounds and cfg.get("show_health", True) and e.health is not None and e.health_max:
             l, t, r, b = e.bounds
             ratio = max(0.0, min(1.0, e.health / e.health_max))
             self.canvas.create_rectangle(l-8, t, l-4, b, fill="#202a32", outline="")

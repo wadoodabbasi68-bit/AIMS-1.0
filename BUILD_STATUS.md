@@ -1,6 +1,6 @@
 # AIMS ORBIT — Build 1.3.1 Aim Quality Pass
 
-Date: 2026-11-27
+Date: 2026-11-28
 
 ## Aim Assist improvements
 
@@ -28,20 +28,22 @@ Date: 2026-11-27
 
 `python tools/audit_dump_offsets.py` passed against the included raw dumps:
 
-- AllDumpedRVA: 147,631 lines; SHA-256 `bafb1fed942d029762c640bad5fd9d23169ea81e8923972aa4ddb7f732219fdd`.
-- TYPEINFO_DUMP: 32,811 lines; SHA-256 `860b04f7aa0602f821fba9fec933342a7da2583a39263f05bfabe54ed036d651`.
-- Curated method RVAs: **285/285** exact symbol/value/source-line matches.
-- Curated TypeInfo anchors: **21/21** exact symbol/VA/source-line matches.
+- AllDumpedRVA: 147,631 lines; SHA-256 `899b4ed1d16b7f291c6e22613bce01a4ef5739cf6989a6c9fad616966be71dc5`.
+- TYPEINFO_DUMP: 32,811 lines; SHA-256 `58812956862ef3a446ed41184b72fb04077333d6450375512230173e21b3761f`.
+- Both text dumps are now canonical LF; the catalog's recorded file hashes were updated to match their unchanged text content.
+- Curated method RVAs: **290/290** exact symbol/value/source-line matches.
+- Curated TypeInfo anchors: **22/22** exact symbol/VA/source-line matches.
 
 The text-dump check proves the curated catalog matches the supplied dump files. It does not verify that the current installed GameAssembly.dll is the matching build. Method RVAs and TypeInfo preferred VAs are not managed instance-field offsets; field displacements continue to be inferred from live getter bytes and checked against live objects.
 
 ## Validation performed
 
-- Python unit tests: **125 passed**.
+- Python unit tests: **200 passed** (latest full regression suite).
 - `compileall` for `src`, `python`, `tools`, and `tests`: passed.
+- Native-launcher manifest: **103/103 files verified** on the current tree and on a cloned checkout simulated with `core.autocrlf=true`.
 - Studio Xvfb smoke test: 8 tabs built; priority/smoothing controls loaded and serialized.
 - Standalone aim-runtime test modules: 22 aim-quality tests and 5 motion-estimator tests passed.
-- Dump audit: 285/285 methods, 21/21 TypeInfo anchors; both source hashes match.
+- Dump audit: 290/290 methods, 22/22 TypeInfo anchors; both canonical LF source hashes match the catalog.
 
 ## Still unverified
 
@@ -49,3 +51,10 @@ The text-dump check proves the curated catalog matches the supplied dump files. 
 - Live target GameAssembly.dll hash/build confirmation, and live camera/roster/skeleton getters on that binary.
 - Actual in-game tuning of smoothing/priority/prediction; synthetic unit and sample-frame tests do not substitute for an on-machine game session.
 - Live LOS/occlusion and full limb hierarchy remain unresolved.
+
+
+## Cross-platform manifest integrity
+
+The GitHub Actions log showed broad manifest hash failures after Windows checkout. The manifest hashes raw bytes, so automatic LF-to-CRLF conversion invalidated those hashes. `.gitattributes` now sets `* text=auto eol=lf`; the two supplied dump files were normalized to LF and the symbol catalog's source hashes and generated audit report were refreshed. The workflow asserts `eol=lf` for representative source and dump files before running tests. Existing clones should run `git add --renormalize .` after copying this update, then commit and push the normalization together with `.gitattributes`.
+
+Latest portable verification: 200/200 unittest cases passed; 103/103 manifest entries passed; 290/290 method RVAs and 22/22 TypeInfo anchors matched. WDK compilation and live Windows/game integration are still unverified.

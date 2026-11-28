@@ -87,6 +87,9 @@ def main() -> int:
         "SkeletonConfig.get_Head2Index", "SkeletonConfig.get_NeckIndex",
         "SkeletonConfig.get_Spine2Index", "SkeletonConfig.get_Spine3Index",
         "SkeletonConfig.get_RootIndex", "PlayerRotationInputModel.SetRotation",
+        "PlayerRoleDescription.get_IsCitizen", "PlayerRoleDescription.get_IsCivilian",
+        "PlayerRoleDescription.get_IsCop", "PlayerRoleDescription.get_IsPrisoner",
+        "PlayerRoleDescription.get_IsRobber",
     }
     catalog_by_name = {row["symbol"]: row for row in payload.get("method_rvas", [])}
     core = []
@@ -105,6 +108,8 @@ def main() -> int:
     methods_ok = all(row["matched"] for row in method_results)
     types_ok = all(row["matched"] for row in type_results)
     core_ok = all(row["matched"] for row in core)
+    method_count_matches = payload.get("method_count") == len(method_results)
+    typeinfo_count_matches = payload.get("typeinfo_anchor_count") == len(type_results)
     report = {
         "schema_version": 1,
         "audit_scope": "text dump/catalog consistency only; not runtime GameAssembly binary verification",
@@ -120,6 +125,8 @@ def main() -> int:
             "all_method_rvas_match_symbol_value_and_line": methods_ok,
             "all_typeinfo_anchors_match_symbol_value_and_line": types_ok,
             "all_core_symbols_match": core_ok,
+            "catalog_method_count_matches_metadata": method_count_matches,
+            "catalog_typeinfo_count_matches_metadata": typeinfo_count_matches,
         },
         "core_symbols": core,
         "methods": method_results,
@@ -136,7 +143,8 @@ def main() -> int:
     print(json.dumps({"report": str(OUTPUT), **report["validation"],
                       "methods": f"{sum(x['matched'] for x in method_results)}/{len(method_results)}",
                       "typeinfo": f"{sum(x['matched'] for x in type_results)}/{len(type_results)}"}, indent=2))
-    return 0 if all_hashes_match and methods_ok and types_ok and core_ok else 1
+    return 0 if (all_hashes_match and methods_ok and types_ok and core_ok
+                 and method_count_matches and typeinfo_count_matches) else 1
 
 
 if __name__ == "__main__":

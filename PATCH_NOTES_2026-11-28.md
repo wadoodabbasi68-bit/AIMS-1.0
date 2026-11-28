@@ -41,7 +41,7 @@
 
 - `python -m compileall -q src tools python tests` — passed.
 - `python -m unittest discover -s tests -v` — **165 tests passed**.
-- `python tools/audit_dump_offsets.py` — passed; both dump hashes match the curated catalog, **285/285 method RVAs** and **21/21 TypeInfo anchors** match symbol, value and source line.
+- `python tools/audit_dump_offsets.py` — passed; both dump hashes match the curated catalog, **290/290 method RVAs** and **22/22 TypeInfo anchors** match symbol, value and source line.
 
 ## Not yet validated
 

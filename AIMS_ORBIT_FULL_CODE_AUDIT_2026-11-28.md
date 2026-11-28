@@ -17,15 +17,15 @@ Scope: the supplied AIMS ORBIT v1.3.1 project tree, runtime driver, protocol hea
 
 ## Local verification results
 
-- `python -m pytest -q`: **165 passed**.
-- `python -m unittest discover -s tests -v`: **165 passed**.
+- `python -m unittest discover -s tests -v`: **200 passed** after the Windows checkout line-ending and manifest-generation fixes.
+- Repeated the full 200-test suite in a Git clone configured with `core.autocrlf=true`; all tests passed there too.
 - `python -m compileall -q src tools python tests`: passed.
 - `python src/aims_orbit_core.py --self-test`: passed; 180,442 dump records (147,631 RVA and 32,811 TypeInfo records).
-- `python tools/audit_dump_offsets.py`: passed; dump hashes match catalog, 285/285 curated method RVAs and 21/21 TypeInfo anchors match.
+- `python tools/audit_dump_offsets.py`: passed; dump hashes match catalog, 290/290 curated method RVAs and 22/22 TypeInfo anchors match.
 - MSBuild project XML and `Directory.Build.props`: parsed successfully.
 - GitHub Actions workflow YAML: parsed successfully.
 - ABI layout checks: register request 32 bytes, range 16 bytes, read result 8 bytes, request 2,096 bytes, response 66,616 bytes, shared channel 68,720 bytes.
-- Native-launcher SHA-256 manifest: **99/99 files verified** after repairing 10 stale entries; a regression test and CI preflight now enforce it.
+- Native-launcher SHA-256 manifest: **103/103 project files verified**. `.gitattributes` now enforces LF checkout for hashed text files, both raw dump files and their catalog SHA-256 metadata are normalized consistently, and the dump audit report is generated deterministically before manifest creation. The manifest test and CI preflight enforce the policy.
 - Shared-channel client close now serializes with active request/response operations; a regression test covers the teardown lock.
 
 ## Coverage and limits
@@ -38,6 +38,10 @@ The recorded Python coverage report is 41% overall. Several Windows/live-path co
 - No live Windows driver load, test-signing boot configuration, or actual `robrun.exe`/`GameAssembly.dll` session was available. Driver stability and in-game data accuracy therefore remain subject to Windows integration testing.
 - Dump audit confirms method RVAs and TypeInfo anchors, not every runtime instance-field displacement. Those are resolved dynamically and still need live-build validation.
 - Aim/ESP output and the game's current camera, roster, and bone layouts were not live-tested. The test suite covers logic/contracts and offline fixtures only.
+
+## Windows checkout manifest failure (additional fix)
+
+The supplied GitHub Actions log showed 99 raw-file SHA-256 mismatches during the manifest test. This was a line-ending portability problem, not 99 independent source corruptions: Git for Windows can convert LF text files to CRLF when `core.autocrlf` is enabled, while the native launcher manifest hashes raw bytes. The project now includes `.gitattributes` with `* text=auto eol=lf`, canonical LF dump files, updated dump-file hashes in the symbol catalog, and a refreshed deterministic dump audit report. The workflow checks the effective `eol=lf` attributes before running tests. A fresh clone simulation with `core.autocrlf=true` verified 103/103 manifest entries and passed all 200 tests.
 
 ## Build workflow behaviour
 

@@ -11,8 +11,8 @@ The current curated catalog was checked against the raw text dumps by `tools/aud
 |---|---:|
 | AllDumpedRVA source lines | 147,631 |
 | TYPEINFO_DUMP source lines | 32,811 |
-| Curated method RVAs | 285 / 285 exact symbol + value + line matches |
-| Curated TypeInfo anchors | 21 / 21 exact symbol + VA + line matches |
+| Curated method RVAs | 290 / 290 exact symbol + value + line matches |
+| Curated TypeInfo anchors | 22 / 22 exact symbol + VA + line matches |
 | Raw dump SHA-256 checks | Both match catalog metadata |
 
 - `AllDumpedRVA.txt`: `bafb1fed942d029762c640bad5fd9d23169ea81e8923972aa4ddb7f732219fdd`
@@ -100,5 +100,22 @@ The prior UI advertised shoulder/hand/knee/foot entries without a validated hier
 - Live visibility (`BattleCharacterVisibleModel`) has a TypeInfo and getters in the dump, but the dump does not show a validated owning-object link from each character. The ESP therefore reports visibility as unknown rather than fabricating a visible/hidden state.
 - Full `BonesHierarchyData` layout and named limb bones are not resolved.
 - Managed field offsets are not listed in either supplied text dump. They are inferred from live getter instruction bytes and checked against live object samples. They must be confirmed against the actual target `GameAssembly.dll` build.
-- No target `GameAssembly.dll` binary/hash was supplied for this audit. Thus the 285/21 checks prove the catalog matches the supplied text dumps, not that the same values are valid in the currently running game binary.
+- No target `GameAssembly.dll` binary/hash was supplied for this audit. Thus the 290/22 checks prove the catalog matches the supplied text dumps, not that the same values are valid in the currently running game binary.
 - WDK driver build and actual Windows live attachment remain separate platform/runtime validations.
+
+## 2026-11-28 aim/ESP source review and corrections
+
+The following application-side corrections were made after reviewing the current v1.3.1 source:
+
+- Getter byte scanning now walks supported x64 instruction boundaries, consumes immediate/displacement operands correctly, recognizes `ENDBR64`, `MOVAPS`, and `MOVSXD`, and stops at the first decoded return or unsupported instruction. This prevents opcode-looking bytes inside immediates from being treated as getter instructions. Unknown instruction forms fail closed.
+- Fixed a sampler variable-shadowing defect that discarded the batched `BattleCharacterModel.get_LookDirection` values before bone reconstruction.
+- Skeleton reconstruction now normalizes local and accumulated quaternions before applying rotations. If no valid look vector or unambiguous degree-valued transform yaw exists, it omits world-space bones rather than inventing yaw zero.
+- Unity camera FOV selection no longer takes the first plausible camera instance. If scanned camera FOV values disagree and a BattleCamera-to-Unity-Camera link is not verified, the runtime falls back to the configured vertical FOV and logs a warning.
+- ESP telemetry now preserves explicit `cop`, `criminal`, `civilian`, and `prisoner` categories, carries alive-state validity separately from the alive value, and keeps unknown alive-state entities neutral instead of treating them as confirmed alive or dead.
+- Telemetry packets carry a sender session epoch/ID. The overlay accepts a new runtime session whose sequence restarts at 1 and rejects delayed packets from an older session.
+
+The FOV guide remains circular: for the current perspective projection, which uses Unity's vertical FOV and a square-pixel viewport, horizontal and vertical focal scales are equal. An ellipse would be incorrect for this centered angular-radius guide.
+
+## Verification boundary
+
+The dump catalog currently contains **290 method RVAs** and **22 TypeInfo anchors**, all matching the supplied raw text dump values and source lines. These are not instance-field offsets. The sampler infers field displacements from the loaded getters and cross-checks live object samples. The uploaded archive did not include the target `GameAssembly.dll` or `robrun.exe`; therefore this source review cannot confirm field displacements against a live target binary, nor claim in-game aim/ESP correctness.

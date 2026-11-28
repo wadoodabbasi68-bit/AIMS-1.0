@@ -105,7 +105,7 @@ These are method RVAs and TypeInfo anchors, **not instance-field offsets**. AIMS
 py -3 -m unittest discover -s tests -v
 ```
 
-See `BUILD_STATUS.md`, `BUILD_FIX_1.2.3.md` and `research/AIM_AND_OFFSET_AUDIT.md` for the latest validation. Run `py -3 tools\audit_dump_offsets.py` to verify the complete curated method/TypeInfo catalog against the supplied raw dumps; the audit must report 285/285 method entries and 21/21 TypeInfo anchors.
+See `BUILD_STATUS.md`, `BUILD_FIX_1.2.3.md` and `research/AIM_AND_OFFSET_AUDIT.md` for the latest validation. Run `py -3 tools\audit_dump_offsets.py` to verify the complete curated method/TypeInfo catalog against the supplied raw dumps; the audit must report 290/290 method entries and 22/22 TypeInfo anchors.
 
 ## Build online without downloading WDK locally
 
@@ -126,5 +126,5 @@ The protocol header now uses WDK-native fixed-width aliases (`UCHAR`, `ULONG`, `
 - Aim AI gains adapt to per-sample pose innovation quality; confidence accounts for tracking warm-up and time-step jitter. Final lead, including ballistic drop, remains bounded by `ai_max_lead_m`.
 - Reduced full heap scans used to resolve player names from every 2 seconds to a 15-second interval, with a 3-second minimum between scans following newly seen actors.
 - Fixed acquisition so unknown engagement is never treated as confirmed game-target engagement. Live LOS control is disabled until a real visibility/occlusion relationship is validated.
-- Added `tools/audit_dump_offsets.py` and `research/dump_validation_report.json`: all 285 curated method RVAs and all 21 TypeInfo anchors match exact symbols, values and source lines in the supplied dumps; both dump hashes match catalog metadata.
+- Added `tools/audit_dump_offsets.py` and `research/dump_validation_report.json`: all 290 curated method RVAs and all 22 TypeInfo anchors match exact symbols, values and source lines in the supplied dumps; both dump hashes match catalog metadata.
 - See `research/AIM_AND_OFFSET_AUDIT.md` for the confirmed symbol table, runtime data-flow audit, supported bones and unresolved live-build checks.

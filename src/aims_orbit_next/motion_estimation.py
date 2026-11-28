@@ -58,7 +58,11 @@ class MotionEstimator:
         self, history: dict, key, now: float, measurement: Vec3, smoothing: float,
     ) -> tuple[Vec3, Vec3, float]:
         previous = history.get(key)
-        if previous is None or not measurement.finite():
+        if not math.isfinite(now) or not measurement.finite():
+            # Never persist invalid samples: one NaN can poison all later deltas.
+            history.pop(key, None)
+            return Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.0), 0.0
+        if previous is None:
             history[key] = _MotionTrack(now, measurement, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.0))
             return Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.0), 0.0
 
@@ -115,6 +119,8 @@ class MotionEstimator:
         active_bones: set[Tuple[str, str]] = set()
         active_entities: set[str] = set()
         now = float(frame.sample_time)
+        if not math.isfinite(now):
+            raise ValueError("Frame sample_time must be finite")
         for actor in frame.characters:
             entity_id = str(actor.entity_id)
             active_entities.add(entity_id)

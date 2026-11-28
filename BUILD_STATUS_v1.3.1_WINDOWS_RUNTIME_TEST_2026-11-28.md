@@ -26,7 +26,7 @@
 
 - `python -m compileall -q src tools python` — passed.
 - `python -m unittest discover -s tests -v` — **165 tests passed**.
-- `python tools/audit_dump_offsets.py` — passed; dump hashes match the catalog, **285/285 method RVAs** and **21/21 TypeInfo anchors** match the supplied raw dumps.
+- `python tools/audit_dump_offsets.py` — passed; dump hashes match the catalog, **290/290 method RVAs** and **22/22 TypeInfo anchors** match the supplied raw dumps.
 - Shared-memory ABI x64 sizes are asserted by the tests and WDK source: registration 32 B, request 2,096 B, response 66,616 B, channel 68,720 B.
 
 ## Windows-only validation still required
@@ -57,7 +57,7 @@ Then load that driver using the user's existing driver-loading workflow **before
 
 ## Latest review patch — 2026-11-28
 
-See `PATCH_NOTES_2026-11-28.md` for details. This patch adds a kernel-owned snapshot of user-writable runtime requests before validation/read, closes the robrun/GameAssembly callback ordering race, fixes 64-bit ESP overlay window API declarations and PID rebinding, and restarts automatic attachment after unexpected runtime failure. The current dump audit again passes at 285/285 method RVAs and 21/21 TypeInfo anchors.
+See `PATCH_NOTES_2026-11-28.md` for details. This patch adds a kernel-owned snapshot of user-writable runtime requests before validation/read, closes the robrun/GameAssembly callback ordering race, fixes 64-bit ESP overlay window API declarations and PID rebinding, and restarts automatic attachment after unexpected runtime failure. The current dump audit again passes at 290/290 method RVAs and 22/22 TypeInfo anchors.
 
 ## Follow-up: GitHub signing failure report (2026-11-28)
 

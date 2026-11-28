@@ -2,21 +2,14 @@
   "schema_version": 1,
   "source": "AIMS ORBIT current supplied text dumps only",
   "important_distinction": "method_rva and typeinfo_anchor values are not managed instance-field offsets and are not runtime pointers until build/module validation.",
-  "rva_file_sha256": "bafb1fed942d029762c640bad5fd9d23169ea81e8923972aa4ddb7f732219fdd",
-  "typeinfo_file_sha256": "860b04f7aa0602f821fba9fec933342a7da2583a39263f05bfabe54ed036d651",
+  "rva_file_sha256": "899b4ed1d16b7f291c6e22613bce01a4ef5739cf6989a6c9fad616966be71dc5",
+  "typeinfo_file_sha256": "58812956862ef3a446ed41184b72fb04077333d6450375512230173e21b3761f",
   "method_rvas": [
     {
       "symbol": "AimAssistModel.ClearTarget",
       "value": "0xB199A0",
       "source": "AllDumpedRVA.txt",
       "line": 1580,
-      "relevance": "Aim-assistance model method from current dump"
-    },
-    {
-      "symbol": "AimAssistModel.SetTarget",
-      "value": "0xB19A20",
-      "source": "AllDumpedRVA.txt",
-      "line": 1581,
       "relevance": "Aim-assistance model method from current dump"
     },
     {
@@ -132,11 +125,32 @@
       "relevance": "Aim-assistance model method from current dump"
     },
     {
+      "symbol": "AimAssistModel.SetTarget",
+      "value": "0xB19A20",
+      "source": "AllDumpedRVA.txt",
+      "line": 1581,
+      "relevance": "Aim-assistance model method from current dump"
+    },
+    {
       "symbol": "AimAssistRotationUpdater.Update",
       "value": "0xB304B0",
       "source": "AllDumpedRVA.txt",
       "line": 1605,
       "relevance": "Aim correction update method"
+    },
+    {
+      "symbol": "AimTargetModel.get_CharacterId",
+      "value": "0x7AA080",
+      "source": "AllDumpedRVA.txt",
+      "line": 1697,
+      "relevance": "Character ID reported by the current aim-target model; runtime getter bytes must be validated."
+    },
+    {
+      "symbol": "AimTargetModel.get_HasTarget",
+      "value": "0x90C8D0",
+      "source": "AllDumpedRVA.txt",
+      "line": 1699,
+      "relevance": "Whether the current aim-target model carries a target; runtime getter bytes must be validated."
     },
     {
       "symbol": "Animator.GetBoneTransform",
@@ -186,13 +200,6 @@
       "source": "AllDumpedRVA.txt",
       "line": 12079,
       "relevance": "Aim target/update method from current dump"
-    },
-    {
-      "symbol": "BattleCameraModel.SetPositionAndRotation",
-      "value": "0xB1A220",
-      "source": "AllDumpedRVA.txt",
-      "line": 12224,
-      "relevance": "Unity component transform API from current dump"
     },
     {
       "symbol": "BattleCameraModel.get_DistanceToFollowTarget",
@@ -290,6 +297,13 @@
       "value": "0xB1A4A0",
       "source": "AllDumpedRVA.txt",
       "line": 12238,
+      "relevance": "Unity component transform API from current dump"
+    },
+    {
+      "symbol": "BattleCameraModel.SetPositionAndRotation",
+      "value": "0xB1A220",
+      "source": "AllDumpedRVA.txt",
+      "line": 12224,
       "relevance": "Unity component transform API from current dump"
     },
     {
@@ -412,17 +426,17 @@
       "relevance": "Battle character property getter from current dump"
     },
     {
-      "symbol": "BattleCharacterModel.get_CarInput",
-      "value": "0x926B60",
-      "source": "AllDumpedRVA.txt",
-      "line": 12658,
-      "relevance": "Battle character property getter from current dump"
-    },
-    {
       "symbol": "BattleCharacterModel.get_CargoModel",
       "value": "0x93B500",
       "source": "AllDumpedRVA.txt",
       "line": 12659,
+      "relevance": "Battle character property getter from current dump"
+    },
+    {
+      "symbol": "BattleCharacterModel.get_CarInput",
+      "value": "0x926B60",
+      "source": "AllDumpedRVA.txt",
+      "line": 12658,
       "relevance": "Battle character property getter from current dump"
     },
     {
@@ -552,17 +566,17 @@
       "relevance": "Battle character property getter from current dump"
     },
     {
-      "symbol": "BattleCharacterModel.get_EnterLeaveVehicleRequestModel",
-      "value": "0x926B00",
-      "source": "AllDumpedRVA.txt",
-      "line": 12678,
-      "relevance": "Battle character property getter from current dump"
-    },
-    {
       "symbol": "BattleCharacterModel.get_EnteredDeepWaterEvent",
       "value": "0x7BB030",
       "source": "AllDumpedRVA.txt",
       "line": 12679,
+      "relevance": "Battle character property getter from current dump"
+    },
+    {
+      "symbol": "BattleCharacterModel.get_EnterLeaveVehicleRequestModel",
+      "value": "0x926B00",
+      "source": "AllDumpedRVA.txt",
+      "line": 12678,
       "relevance": "Battle character property getter from current dump"
     },
     {
@@ -650,13 +664,6 @@
       "relevance": "Battle character property getter from current dump"
     },
     {
-      "symbol": "BattleCharacterModel.get_InVehicleModel",
-      "value": "0x926D10",
-      "source": "AllDumpedRVA.txt",
-      "line": 12692,
-      "relevance": "Battle character property getter from current dump"
-    },
-    {
       "symbol": "BattleCharacterModel.get_Input",
       "value": "0x9257F0",
       "source": "AllDumpedRVA.txt",
@@ -668,6 +675,13 @@
       "value": "0x7AAF90",
       "source": "AllDumpedRVA.txt",
       "line": 12694,
+      "relevance": "Battle character property getter from current dump"
+    },
+    {
+      "symbol": "BattleCharacterModel.get_InVehicleModel",
+      "value": "0x926D10",
+      "source": "AllDumpedRVA.txt",
+      "line": 12692,
       "relevance": "Battle character property getter from current dump"
     },
     {
@@ -972,17 +986,17 @@
       "relevance": "Battle character property getter from current dump"
     },
     {
-      "symbol": "BattleCharacterModel.get_ThrowItem",
-      "value": "0x926BA0",
-      "source": "AllDumpedRVA.txt",
-      "line": 12738,
-      "relevance": "Battle character property getter from current dump"
-    },
-    {
       "symbol": "BattleCharacterModel.get_ThrowableItemModel",
       "value": "0x926B10",
       "source": "AllDumpedRVA.txt",
       "line": 12739,
+      "relevance": "Battle character property getter from current dump"
+    },
+    {
+      "symbol": "BattleCharacterModel.get_ThrowItem",
+      "value": "0x926BA0",
+      "source": "AllDumpedRVA.txt",
+      "line": 12738,
       "relevance": "Battle character property getter from current dump"
     },
     {
@@ -1098,18 +1112,18 @@
       "relevance": "Current-build runtime getter; field candidates require live code/value validation."
     },
     {
-      "symbol": "BattleCharacterSlotModel.get_EOSProductUserId",
-      "value": "0x49DB890",
-      "source": "AllDumpedRVA.txt",
-      "line": 13000,
-      "relevance": "Current-build runtime getter; field candidates require live code/value validation."
-    },
-    {
       "symbol": "BattleCharacterSlotModel.get_EntityId",
       "value": "0x49DB8E0",
       "source": "AllDumpedRVA.txt",
       "line": 13001,
       "relevance": "external runtime sampler"
+    },
+    {
+      "symbol": "BattleCharacterSlotModel.get_EOSProductUserId",
+      "value": "0x49DB890",
+      "source": "AllDumpedRVA.txt",
+      "line": 13000,
+      "relevance": "Current-build runtime getter; field candidates require live code/value validation."
     },
     {
       "symbol": "BattleCharacterSlotModel.get_HasChatAccess",
@@ -1159,6 +1173,13 @@
       "source": "AllDumpedRVA.txt",
       "line": 13457,
       "relevance": "Battle entities -> world entities root getter"
+    },
+    {
+      "symbol": "BattleModel.get_AimTargetModel",
+      "value": "0x926B40",
+      "source": "AllDumpedRVA.txt",
+      "line": 13879,
+      "relevance": "Battle root link to the current aim-target model; runtime type must be corroborated."
     },
     {
       "symbol": "BattleModel.get_BattleCameraModel",
@@ -1343,11 +1364,39 @@
       "relevance": "external runtime sampler"
     },
     {
-      "symbol": "PlayerRotationInputModel.SetRotation",
-      "value": "0xC51850",
+      "symbol": "PlayerRoleDescription.get_IsCitizen",
+      "value": "0x454E900",
       "source": "AllDumpedRVA.txt",
-      "line": 92527,
-      "relevance": "Rotation input setter"
+      "line": 92456,
+      "relevance": "Explicit role-classification boolean getter; runtime field is still inferred and validated from live code."
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCivilian",
+      "value": "0x454E880",
+      "source": "AllDumpedRVA.txt",
+      "line": 92457,
+      "relevance": "Explicit role-classification boolean getter; runtime field is still inferred and validated from live code."
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCop",
+      "value": "0x454EA00",
+      "source": "AllDumpedRVA.txt",
+      "line": 92459,
+      "relevance": "Explicit role-classification boolean getter; runtime field is still inferred and validated from live code."
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsPrisoner",
+      "value": "0x454EB60",
+      "source": "AllDumpedRVA.txt",
+      "line": 92464,
+      "relevance": "Explicit role-classification boolean getter; runtime field is still inferred and validated from live code."
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsRobber",
+      "value": "0x454EBE0",
+      "source": "AllDumpedRVA.txt",
+      "line": 92465,
+      "relevance": "Explicit role-classification boolean getter; runtime field is still inferred and validated from live code."
     },
     {
       "symbol": "PlayerRotationInputModel.get_Look",
@@ -1399,6 +1448,13 @@
       "relevance": "Player rotation input method from current dump"
     },
     {
+      "symbol": "PlayerRotationInputModel.SetRotation",
+      "value": "0xC51850",
+      "source": "AllDumpedRVA.txt",
+      "line": 92527,
+      "relevance": "Rotation input setter"
+    },
+    {
       "symbol": "PlayerSkeletonUpdater.Update",
       "value": "0xA97A50",
       "source": "AllDumpedRVA.txt",
@@ -1438,6 +1494,55 @@
       "value": "0x48BB5A0",
       "source": "AllDumpedRVA.txt",
       "line": 112397,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Crouch",
+      "value": "0x48C01E0",
+      "source": "AllDumpedRVA.txt",
+      "line": 112425,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Deformation",
+      "value": "0x36420C0",
+      "source": "AllDumpedRVA.txt",
+      "line": 112426,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_MoveMode",
+      "value": "0x48C0210",
+      "source": "AllDumpedRVA.txt",
+      "line": 112427,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_MoveModePrev",
+      "value": "0x48C01F0",
+      "source": "AllDumpedRVA.txt",
+      "line": 112428,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_RelativeVelocity",
+      "value": "0x44651C0",
+      "source": "AllDumpedRVA.txt",
+      "line": 112429,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_RelativeVelocityDirection",
+      "value": "0x48C0230",
+      "source": "AllDumpedRVA.txt",
+      "line": 112430,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Sprint",
+      "value": "0x48C0250",
+      "source": "AllDumpedRVA.txt",
+      "line": 112431,
       "relevance": "Skeleton animation method from current dump"
     },
     {
@@ -1623,62 +1728,6 @@
       "relevance": "Skeleton animation method from current dump"
     },
     {
-      "symbol": "SkeletonAnimationModel.TryGetSpineAdaptationMask",
-      "value": "0x48BFB00",
-      "source": "AllDumpedRVA.txt",
-      "line": 112424,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Crouch",
-      "value": "0x48C01E0",
-      "source": "AllDumpedRVA.txt",
-      "line": 112425,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Deformation",
-      "value": "0x36420C0",
-      "source": "AllDumpedRVA.txt",
-      "line": 112426,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_MoveMode",
-      "value": "0x48C0210",
-      "source": "AllDumpedRVA.txt",
-      "line": 112427,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_MoveModePrev",
-      "value": "0x48C01F0",
-      "source": "AllDumpedRVA.txt",
-      "line": 112428,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_RelativeVelocity",
-      "value": "0x44651C0",
-      "source": "AllDumpedRVA.txt",
-      "line": 112429,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_RelativeVelocityDirection",
-      "value": "0x48C0230",
-      "source": "AllDumpedRVA.txt",
-      "line": 112430,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Sprint",
-      "value": "0x48C0250",
-      "source": "AllDumpedRVA.txt",
-      "line": 112431,
-      "relevance": "Skeleton animation method from current dump"
-    },
-    {
       "symbol": "SkeletonAnimationModel.set_Crouch",
       "value": "0x48C0260",
       "source": "AllDumpedRVA.txt",
@@ -1725,6 +1774,13 @@
       "value": "0x48C02B0",
       "source": "AllDumpedRVA.txt",
       "line": 112438,
+      "relevance": "Skeleton animation method from current dump"
+    },
+    {
+      "symbol": "SkeletonAnimationModel.TryGetSpineAdaptationMask",
+      "value": "0x48BFB00",
+      "source": "AllDumpedRVA.txt",
+      "line": 112424,
       "relevance": "Skeleton animation method from current dump"
     },
     {
@@ -1840,6 +1896,13 @@
       "relevance": "Skeleton/bone method from current dump"
     },
     {
+      "symbol": "SkeletonModel.get_Description",
+      "value": "0x7EC6B0",
+      "source": "AllDumpedRVA.txt",
+      "line": 112496,
+      "relevance": "Skeleton description getter"
+    },
+    {
       "symbol": "SkeletonModel.GetBoneData",
       "value": "0x48C0760",
       "source": "AllDumpedRVA.txt",
@@ -1896,17 +1959,17 @@
       "relevance": "Skeleton/bone method from current dump"
     },
     {
-      "symbol": "SkeletonModel.get_Description",
-      "value": "0x7EC6B0",
-      "source": "AllDumpedRVA.txt",
-      "line": 112496,
-      "relevance": "Skeleton description getter"
-    },
-    {
       "symbol": "Transform.GetChild",
       "value": "0x6326450",
       "source": "AllDumpedRVA.txt",
       "line": 129032,
+      "relevance": "Unity Transform hierarchy/pose API from current dump"
+    },
+    {
+      "symbol": "Transform.GetChild_Injected",
+      "value": "0x6326410",
+      "source": "AllDumpedRVA.txt",
+      "line": 129035,
       "relevance": "Unity Transform hierarchy/pose API from current dump"
     },
     {
@@ -1921,13 +1984,6 @@
       "value": "0x6326350",
       "source": "AllDumpedRVA.txt",
       "line": 129034,
-      "relevance": "Unity Transform hierarchy/pose API from current dump"
-    },
-    {
-      "symbol": "Transform.GetChild_Injected",
-      "value": "0x6326410",
-      "source": "AllDumpedRVA.txt",
-      "line": 129035,
       "relevance": "Unity Transform hierarchy/pose API from current dump"
     },
     {
@@ -1978,113 +2034,22 @@
       "source": "AllDumpedRVA.txt",
       "line": 141330,
       "relevance": "World entities -> battle character collection getter"
-    },
-    {
-      "symbol": "BattleModel.get_AimTargetModel",
-      "value": "0x926B40",
-      "source": "AllDumpedRVA.txt",
-      "line": 13879,
-      "relevance": "Battle root link to the current aim-target model; runtime type must be corroborated."
-    },
-    {
-      "symbol": "AimTargetModel.get_CharacterId",
-      "value": "0x7AA080",
-      "source": "AllDumpedRVA.txt",
-      "line": 1697,
-      "relevance": "Character ID reported by the current aim-target model; runtime getter bytes must be validated."
-    },
-    {
-      "symbol": "AimTargetModel.get_HasTarget",
-      "value": "0x90C8D0",
-      "source": "AllDumpedRVA.txt",
-      "line": 1699,
-      "relevance": "Whether the current aim-target model carries a target; runtime getter bytes must be validated."
     }
   ],
   "typeinfo_anchors": [
     {
-      "symbol": "Models.Models.Skeleton.SkeletonModel_TypeInfo",
-      "value": "0x0000000188246380",
+      "symbol": "Framework.Core.Collections.ReadOnly.Dictionary_int__BattleCharacterModel__TypeInfo",
+      "value": "0x0000000188187538",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 26062,
-      "relevance": "Skeleton model TypeInfo anchor"
+      "line": 3133,
+      "relevance": "Candidate read-only dictionary type for WorldEntitiesModel.BattleCharacters"
     },
     {
-      "symbol": "Game.Battle.Entities.Player.Updaters.BattleAimTargetUpdater_TypeInfo",
-      "value": "0x000000018823B1D0",
+      "symbol": "Game.Battle.AimTargetModel_TypeInfo",
+      "value": "0x0000000188204660",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 24748,
-      "relevance": "BattleAimTargetUpdater runtime TypeInfo anchor"
-    },
-    {
-      "symbol": "Game.Battle.Entities.Player.Camera.BattleCameraModel_TypeInfo",
-      "value": "0x000000018823C210",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 24868,
-      "relevance": "Camera model TypeInfo anchor"
-    },
-    {
-      "symbol": "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo",
-      "value": "0x000000018823FFD0",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 25324,
-      "relevance": "Character model TypeInfo anchor"
-    },
-    {
-      "symbol": "Game.Battle.Entities.Player.BattleAssistance.AimAssistModel_TypeInfo",
-      "value": "0x00000001882027C8",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 17958,
-      "relevance": "Aim-assist model TypeInfo anchor"
-    },
-    {
-      "symbol": "Game.Battle.EntityModel.Player.PlayerRotationInputModel_TypeInfo",
-      "value": "0x00000001881747A8",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 863,
-      "relevance": "Rotation model TypeInfo anchor"
-    },
-    {
-      "symbol": "UnityEngine.Transform_TypeInfo",
-      "value": "0x00000001881B6750",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 8860,
-      "relevance": "UnityEngine.Transform runtime TypeInfo anchor"
-    },
-    {
-      "symbol": "UnityEngine.Animator_TypeInfo",
-      "value": "0x00000001882199C8",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 20718,
-      "relevance": "UnityEngine.Animator runtime TypeInfo anchor"
-    },
-    {
-      "symbol": "UnityEngine.GameObject_TypeInfo",
-      "value": "0x00000001881B8A00",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 9123,
-      "relevance": "UnityEngine.GameObject runtime TypeInfo anchor"
-    },
-    {
-      "symbol": "UnityEngine.Component_TypeInfo",
-      "value": "0x000000018820A778",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 18910,
-      "relevance": "UnityEngine.Component runtime TypeInfo anchor"
-    },
-    {
-      "symbol": "Models.Models.SkeletonAnimation.SkeletonAnimationModel_TypeInfo",
-      "value": "0x0000000188245820",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 25978,
-      "relevance": "Skeleton animation model TypeInfo anchor"
-    },
-    {
-      "symbol": "Models.Models.WorldEntities.WorldEntitiesModel_TypeInfo",
-      "value": "0x00000001882295C8",
-      "source": "TYPEINFO_DUMP.txt",
-      "line": 22634,
-      "relevance": "World entities root TypeInfo anchor"
+      "line": 18186,
+      "relevance": "Current aim-target model class anchor for BattleModel link validation."
     },
     {
       "symbol": "Game.Battle.BattleEntitiesModel_TypeInfo",
@@ -2108,25 +2073,32 @@
       "relevance": "Battle updater TypeInfo anchor"
     },
     {
-      "symbol": "Models.Models.PlayerBattle.PlayerBattleModel_TypeInfo",
-      "value": "0x000000018827C408",
+      "symbol": "Game.Battle.Entities.Player.BattleAssistance.AimAssistModel_TypeInfo",
+      "value": "0x00000001882027C8",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 32496,
-      "relevance": "Player battle model TypeInfo anchor"
+      "line": 17958,
+      "relevance": "Aim-assist model TypeInfo anchor"
     },
     {
-      "symbol": "System.Collections.Generic.List_BattleCharacterModel__TypeInfo",
-      "value": "0x0000000188186EE0",
+      "symbol": "Game.Battle.Entities.Player.Camera.BattleCameraModel_TypeInfo",
+      "value": "0x000000018823C210",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 3086,
-      "relevance": "Candidate collection type for WorldEntitiesModel.BattleCharacters"
+      "line": 24868,
+      "relevance": "Camera model TypeInfo anchor"
     },
     {
-      "symbol": "Framework.Core.Collections.ReadOnly.Dictionary_int__BattleCharacterModel__TypeInfo",
-      "value": "0x0000000188187538",
+      "symbol": "Game.Battle.Entities.Player.Updaters.BattleAimTargetUpdater_TypeInfo",
+      "value": "0x000000018823B1D0",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 3133,
-      "relevance": "Candidate read-only dictionary type for WorldEntitiesModel.BattleCharacters"
+      "line": 24748,
+      "relevance": "BattleAimTargetUpdater runtime TypeInfo anchor"
+    },
+    {
+      "symbol": "Game.Battle.EntityModel.Player.PlayerRotationInputModel_TypeInfo",
+      "value": "0x00000001881747A8",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 863,
+      "relevance": "Rotation model TypeInfo anchor"
     },
     {
       "symbol": "Models.Models.BattleCharacter.BattleCharacterModel[]_TypeInfo",
@@ -2136,6 +2108,48 @@
       "relevance": "Candidate array type for BattleCharacterModel collection storage"
     },
     {
+      "symbol": "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo",
+      "value": "0x000000018823FFD0",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 25324,
+      "relevance": "Character model TypeInfo anchor"
+    },
+    {
+      "symbol": "Models.Models.PlayerBattle.PlayerBattleModel_TypeInfo",
+      "value": "0x000000018827C408",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 32496,
+      "relevance": "Player battle model TypeInfo anchor"
+    },
+    {
+      "symbol": "Models.Models.PrimitiveModel.PrimitiveModel_PlayerRoleDescription__TypeInfo",
+      "value": "0x00000001882295B8",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 22632,
+      "relevance": "Concrete generic role-description wrapper TypeInfo used for runtime role-link validation."
+    },
+    {
+      "symbol": "Models.Models.Skeleton.SkeletonModel_TypeInfo",
+      "value": "0x0000000188246380",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 26062,
+      "relevance": "Skeleton model TypeInfo anchor"
+    },
+    {
+      "symbol": "Models.Models.SkeletonAnimation.SkeletonAnimationModel_TypeInfo",
+      "value": "0x0000000188245820",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 25978,
+      "relevance": "Skeleton animation model TypeInfo anchor"
+    },
+    {
+      "symbol": "Models.Models.WorldEntities.WorldEntitiesModel_TypeInfo",
+      "value": "0x00000001882295C8",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 22634,
+      "relevance": "World entities root TypeInfo anchor"
+    },
+    {
       "symbol": "System.Collections.Generic.Dictionary_int__BattleCharacterModel__TypeInfo",
       "value": "0x00000001881B9828",
       "source": "TYPEINFO_DUMP.txt",
@@ -2143,13 +2157,42 @@
       "relevance": "Candidate generic dictionary type for WorldEntitiesModel.BattleCharacters"
     },
     {
-      "symbol": "Game.Battle.AimTargetModel_TypeInfo",
-      "value": "0x0000000188204660",
+      "symbol": "System.Collections.Generic.List_BattleCharacterModel__TypeInfo",
+      "value": "0x0000000188186EE0",
       "source": "TYPEINFO_DUMP.txt",
-      "line": 18186,
-      "relevance": "Current aim-target model class anchor for BattleModel link validation."
+      "line": 3086,
+      "relevance": "Candidate collection type for WorldEntitiesModel.BattleCharacters"
+    },
+    {
+      "symbol": "UnityEngine.Animator_TypeInfo",
+      "value": "0x00000001882199C8",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 20718,
+      "relevance": "UnityEngine.Animator runtime TypeInfo anchor"
+    },
+    {
+      "symbol": "UnityEngine.Component_TypeInfo",
+      "value": "0x000000018820A778",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 18910,
+      "relevance": "UnityEngine.Component runtime TypeInfo anchor"
+    },
+    {
+      "symbol": "UnityEngine.GameObject_TypeInfo",
+      "value": "0x00000001881B8A00",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 9123,
+      "relevance": "UnityEngine.GameObject runtime TypeInfo anchor"
+    },
+    {
+      "symbol": "UnityEngine.Transform_TypeInfo",
+      "value": "0x00000001881B6750",
+      "source": "TYPEINFO_DUMP.txt",
+      "line": 8860,
+      "relevance": "UnityEngine.Transform runtime TypeInfo anchor"
     }
   ],
   "runtime_decision": "Live GameAssembly inspection reads the supplied TypeInfo slots and method RVAs after validating the PE ImageBase/build. Getter instruction displacements are provisional until correlated against live object pointers. The dumps do not contain a complete managed instance-field layout or bone palette. The WorldEntitiesModel.get_BattleCharacters link is additionally tested against the live class pointers for the dump-defined List, array, generic Dictionary and Framework read-only Dictionary candidates; the matching runtime type is selected only by pointer validation. Build 1.1 adds external-only snapshots from driver-backed memory reads; RRTool field offsets are not accepted unless current live getter/type/shape validation supports them.",
-  "method_count": 285
+  "method_count": 290,
+  "typeinfo_anchor_count": 22
 }

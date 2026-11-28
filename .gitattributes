@@ -1,0 +1,18 @@
+# The manifest hashes raw file bytes. Keep all tracked text files byte-identical
+# on Windows and Unix so core.autocrlf cannot invalidate manifest.sha256.
+* text=auto eol=lf
+
+# Explicitly preserve binary assets without newline conversion.
+*.7z binary
+*.dll binary
+*.exe binary
+*.gif binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.png binary
+*.rar binary
+*.sqlite3 binary
+*.sys binary
+*.zip binary

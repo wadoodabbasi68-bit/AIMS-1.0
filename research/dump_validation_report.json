@@ -3,25 +3,27 @@
   "audit_scope": "text dump/catalog consistency only; not runtime GameAssembly binary verification",
   "dump_files": {
     "AllDumpedRVA.txt": {
-      "sha256": "bafb1fed942d029762c640bad5fd9d23169ea81e8923972aa4ddb7f732219fdd",
+      "sha256": "899b4ed1d16b7f291c6e22613bce01a4ef5739cf6989a6c9fad616966be71dc5",
       "lines": 147631,
       "parsed_methods": 147631
     },
     "TYPEINFO_DUMP.txt": {
-      "sha256": "860b04f7aa0602f821fba9fec933342a7da2583a39263f05bfabe54ed036d651",
+      "sha256": "58812956862ef3a446ed41184b72fb04077333d6450375512230173e21b3761f",
       "lines": 32811,
       "parsed_typeinfo": 32811
     }
   },
   "catalog": {
-    "method_count": 285,
-    "typeinfo_anchor_count": 21
+    "method_count": 290,
+    "typeinfo_anchor_count": 22
   },
   "validation": {
     "dump_hashes_match_catalog": true,
     "all_method_rvas_match_symbol_value_and_line": true,
     "all_typeinfo_anchors_match_symbol_value_and_line": true,
-    "all_core_symbols_match": true
+    "all_core_symbols_match": true,
+    "catalog_method_count_matches_metadata": true,
+    "catalog_typeinfo_count_matches_metadata": true
   },
   "core_symbols": [
     {
@@ -115,6 +117,36 @@
       "matched": true
     },
     {
+      "symbol": "PlayerRoleDescription.get_IsCitizen",
+      "rva": "0x454E900",
+      "dump_line": 92456,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCivilian",
+      "rva": "0x454E880",
+      "dump_line": 92457,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCop",
+      "rva": "0x454EA00",
+      "dump_line": 92459,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsPrisoner",
+      "rva": "0x454EB60",
+      "dump_line": 92464,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsRobber",
+      "rva": "0x454EBE0",
+      "dump_line": 92465,
+      "matched": true
+    },
+    {
       "symbol": "PlayerRotationInputModel.SetRotation",
       "rva": "0xC51850",
       "dump_line": 92527,
@@ -175,13 +207,6 @@
       "rva": "0xB199A0",
       "catalog_line": 1580,
       "dump_line": 1580,
-      "matched": true
-    },
-    {
-      "symbol": "AimAssistModel.SetTarget",
-      "rva": "0xB19A20",
-      "catalog_line": 1581,
-      "dump_line": 1581,
       "matched": true
     },
     {
@@ -297,10 +322,31 @@
       "matched": true
     },
     {
+      "symbol": "AimAssistModel.SetTarget",
+      "rva": "0xB19A20",
+      "catalog_line": 1581,
+      "dump_line": 1581,
+      "matched": true
+    },
+    {
       "symbol": "AimAssistRotationUpdater.Update",
       "rva": "0xB304B0",
       "catalog_line": 1605,
       "dump_line": 1605,
+      "matched": true
+    },
+    {
+      "symbol": "AimTargetModel.get_CharacterId",
+      "rva": "0x7AA080",
+      "catalog_line": 1697,
+      "dump_line": 1697,
+      "matched": true
+    },
+    {
+      "symbol": "AimTargetModel.get_HasTarget",
+      "rva": "0x90C8D0",
+      "catalog_line": 1699,
+      "dump_line": 1699,
       "matched": true
     },
     {
@@ -350,13 +396,6 @@
       "rva": "0xB02380",
       "catalog_line": 12079,
       "dump_line": 12079,
-      "matched": true
-    },
-    {
-      "symbol": "BattleCameraModel.SetPositionAndRotation",
-      "rva": "0xB1A220",
-      "catalog_line": 12224,
-      "dump_line": 12224,
       "matched": true
     },
     {
@@ -455,6 +494,13 @@
       "rva": "0xB1A4A0",
       "catalog_line": 12238,
       "dump_line": 12238,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCameraModel.SetPositionAndRotation",
+      "rva": "0xB1A220",
+      "catalog_line": 12224,
+      "dump_line": 12224,
       "matched": true
     },
     {
@@ -577,17 +623,17 @@
       "matched": true
     },
     {
-      "symbol": "BattleCharacterModel.get_CarInput",
-      "rva": "0x926B60",
-      "catalog_line": 12658,
-      "dump_line": 12658,
-      "matched": true
-    },
-    {
       "symbol": "BattleCharacterModel.get_CargoModel",
       "rva": "0x93B500",
       "catalog_line": 12659,
       "dump_line": 12659,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCharacterModel.get_CarInput",
+      "rva": "0x926B60",
+      "catalog_line": 12658,
+      "dump_line": 12658,
       "matched": true
     },
     {
@@ -717,17 +763,17 @@
       "matched": true
     },
     {
-      "symbol": "BattleCharacterModel.get_EnterLeaveVehicleRequestModel",
-      "rva": "0x926B00",
-      "catalog_line": 12678,
-      "dump_line": 12678,
-      "matched": true
-    },
-    {
       "symbol": "BattleCharacterModel.get_EnteredDeepWaterEvent",
       "rva": "0x7BB030",
       "catalog_line": 12679,
       "dump_line": 12679,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCharacterModel.get_EnterLeaveVehicleRequestModel",
+      "rva": "0x926B00",
+      "catalog_line": 12678,
+      "dump_line": 12678,
       "matched": true
     },
     {
@@ -815,13 +861,6 @@
       "matched": true
     },
     {
-      "symbol": "BattleCharacterModel.get_InVehicleModel",
-      "rva": "0x926D10",
-      "catalog_line": 12692,
-      "dump_line": 12692,
-      "matched": true
-    },
-    {
       "symbol": "BattleCharacterModel.get_Input",
       "rva": "0x9257F0",
       "catalog_line": 12693,
@@ -833,6 +872,13 @@
       "rva": "0x7AAF90",
       "catalog_line": 12694,
       "dump_line": 12694,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCharacterModel.get_InVehicleModel",
+      "rva": "0x926D10",
+      "catalog_line": 12692,
+      "dump_line": 12692,
       "matched": true
     },
     {
@@ -1137,17 +1183,17 @@
       "matched": true
     },
     {
-      "symbol": "BattleCharacterModel.get_ThrowItem",
-      "rva": "0x926BA0",
-      "catalog_line": 12738,
-      "dump_line": 12738,
-      "matched": true
-    },
-    {
       "symbol": "BattleCharacterModel.get_ThrowableItemModel",
       "rva": "0x926B10",
       "catalog_line": 12739,
       "dump_line": 12739,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCharacterModel.get_ThrowItem",
+      "rva": "0x926BA0",
+      "catalog_line": 12738,
+      "dump_line": 12738,
       "matched": true
     },
     {
@@ -1263,17 +1309,17 @@
       "matched": true
     },
     {
-      "symbol": "BattleCharacterSlotModel.get_EOSProductUserId",
-      "rva": "0x49DB890",
-      "catalog_line": 13000,
-      "dump_line": 13000,
-      "matched": true
-    },
-    {
       "symbol": "BattleCharacterSlotModel.get_EntityId",
       "rva": "0x49DB8E0",
       "catalog_line": 13001,
       "dump_line": 13001,
+      "matched": true
+    },
+    {
+      "symbol": "BattleCharacterSlotModel.get_EOSProductUserId",
+      "rva": "0x49DB890",
+      "catalog_line": 13000,
+      "dump_line": 13000,
       "matched": true
     },
     {
@@ -1323,6 +1369,13 @@
       "rva": "0x8E1B30",
       "catalog_line": 13457,
       "dump_line": 13457,
+      "matched": true
+    },
+    {
+      "symbol": "BattleModel.get_AimTargetModel",
+      "rva": "0x926B40",
+      "catalog_line": 13879,
+      "dump_line": 13879,
       "matched": true
     },
     {
@@ -1508,10 +1561,38 @@
       "matched": true
     },
     {
-      "symbol": "PlayerRotationInputModel.SetRotation",
-      "rva": "0xC51850",
-      "catalog_line": 92527,
-      "dump_line": 92527,
+      "symbol": "PlayerRoleDescription.get_IsCitizen",
+      "rva": "0x454E900",
+      "catalog_line": 92456,
+      "dump_line": 92456,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCivilian",
+      "rva": "0x454E880",
+      "catalog_line": 92457,
+      "dump_line": 92457,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsCop",
+      "rva": "0x454EA00",
+      "catalog_line": 92459,
+      "dump_line": 92459,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsPrisoner",
+      "rva": "0x454EB60",
+      "catalog_line": 92464,
+      "dump_line": 92464,
+      "matched": true
+    },
+    {
+      "symbol": "PlayerRoleDescription.get_IsRobber",
+      "rva": "0x454EBE0",
+      "catalog_line": 92465,
+      "dump_line": 92465,
       "matched": true
     },
     {
@@ -1564,6 +1645,13 @@
       "matched": true
     },
     {
+      "symbol": "PlayerRotationInputModel.SetRotation",
+      "rva": "0xC51850",
+      "catalog_line": 92527,
+      "dump_line": 92527,
+      "matched": true
+    },
+    {
       "symbol": "PlayerSkeletonUpdater.Update",
       "rva": "0xA97A50",
       "catalog_line": 92569,
@@ -1603,6 +1691,55 @@
       "rva": "0x48BB5A0",
       "catalog_line": 112397,
       "dump_line": 112397,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Crouch",
+      "rva": "0x48C01E0",
+      "catalog_line": 112425,
+      "dump_line": 112425,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Deformation",
+      "rva": "0x36420C0",
+      "catalog_line": 112426,
+      "dump_line": 112426,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_MoveMode",
+      "rva": "0x48C0210",
+      "catalog_line": 112427,
+      "dump_line": 112427,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_MoveModePrev",
+      "rva": "0x48C01F0",
+      "catalog_line": 112428,
+      "dump_line": 112428,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_RelativeVelocity",
+      "rva": "0x44651C0",
+      "catalog_line": 112429,
+      "dump_line": 112429,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_RelativeVelocityDirection",
+      "rva": "0x48C0230",
+      "catalog_line": 112430,
+      "dump_line": 112430,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.get_Sprint",
+      "rva": "0x48C0250",
+      "catalog_line": 112431,
+      "dump_line": 112431,
       "matched": true
     },
     {
@@ -1788,62 +1925,6 @@
       "matched": true
     },
     {
-      "symbol": "SkeletonAnimationModel.TryGetSpineAdaptationMask",
-      "rva": "0x48BFB00",
-      "catalog_line": 112424,
-      "dump_line": 112424,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Crouch",
-      "rva": "0x48C01E0",
-      "catalog_line": 112425,
-      "dump_line": 112425,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Deformation",
-      "rva": "0x36420C0",
-      "catalog_line": 112426,
-      "dump_line": 112426,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_MoveMode",
-      "rva": "0x48C0210",
-      "catalog_line": 112427,
-      "dump_line": 112427,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_MoveModePrev",
-      "rva": "0x48C01F0",
-      "catalog_line": 112428,
-      "dump_line": 112428,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_RelativeVelocity",
-      "rva": "0x44651C0",
-      "catalog_line": 112429,
-      "dump_line": 112429,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_RelativeVelocityDirection",
-      "rva": "0x48C0230",
-      "catalog_line": 112430,
-      "dump_line": 112430,
-      "matched": true
-    },
-    {
-      "symbol": "SkeletonAnimationModel.get_Sprint",
-      "rva": "0x48C0250",
-      "catalog_line": 112431,
-      "dump_line": 112431,
-      "matched": true
-    },
-    {
       "symbol": "SkeletonAnimationModel.set_Crouch",
       "rva": "0x48C0260",
       "catalog_line": 112432,
@@ -1890,6 +1971,13 @@
       "rva": "0x48C02B0",
       "catalog_line": 112438,
       "dump_line": 112438,
+      "matched": true
+    },
+    {
+      "symbol": "SkeletonAnimationModel.TryGetSpineAdaptationMask",
+      "rva": "0x48BFB00",
+      "catalog_line": 112424,
+      "dump_line": 112424,
       "matched": true
     },
     {
@@ -2005,6 +2093,13 @@
       "matched": true
     },
     {
+      "symbol": "SkeletonModel.get_Description",
+      "rva": "0x7EC6B0",
+      "catalog_line": 112496,
+      "dump_line": 112496,
+      "matched": true
+    },
+    {
       "symbol": "SkeletonModel.GetBoneData",
       "rva": "0x48C0760",
       "catalog_line": 112488,
@@ -2061,17 +2156,17 @@
       "matched": true
     },
     {
-      "symbol": "SkeletonModel.get_Description",
-      "rva": "0x7EC6B0",
-      "catalog_line": 112496,
-      "dump_line": 112496,
-      "matched": true
-    },
-    {
       "symbol": "Transform.GetChild",
       "rva": "0x6326450",
       "catalog_line": 129032,
       "dump_line": 129032,
+      "matched": true
+    },
+    {
+      "symbol": "Transform.GetChild_Injected",
+      "rva": "0x6326410",
+      "catalog_line": 129035,
+      "dump_line": 129035,
       "matched": true
     },
     {
@@ -2086,13 +2181,6 @@
       "rva": "0x6326350",
       "catalog_line": 129034,
       "dump_line": 129034,
-      "matched": true
-    },
-    {
-      "symbol": "Transform.GetChild_Injected",
-      "rva": "0x6326410",
-      "catalog_line": 129035,
-      "dump_line": 129035,
       "matched": true
     },
     {
@@ -2143,112 +2231,21 @@
       "catalog_line": 141330,
       "dump_line": 141330,
       "matched": true
-    },
-    {
-      "symbol": "BattleModel.get_AimTargetModel",
-      "rva": "0x926B40",
-      "catalog_line": 13879,
-      "dump_line": 13879,
-      "matched": true
-    },
-    {
-      "symbol": "AimTargetModel.get_CharacterId",
-      "rva": "0x7AA080",
-      "catalog_line": 1697,
-      "dump_line": 1697,
-      "matched": true
-    },
-    {
-      "symbol": "AimTargetModel.get_HasTarget",
-      "rva": "0x90C8D0",
-      "catalog_line": 1699,
-      "dump_line": 1699,
-      "matched": true
     }
   ],
   "typeinfo_anchors": [
     {
-      "symbol": "Models.Models.Skeleton.SkeletonModel_TypeInfo",
-      "va": "0x0000000188246380",
-      "catalog_line": 26062,
-      "dump_line": 26062,
+      "symbol": "Framework.Core.Collections.ReadOnly.Dictionary_int__BattleCharacterModel__TypeInfo",
+      "va": "0x0000000188187538",
+      "catalog_line": 3133,
+      "dump_line": 3133,
       "matched": true
     },
     {
-      "symbol": "Game.Battle.Entities.Player.Updaters.BattleAimTargetUpdater_TypeInfo",
-      "va": "0x000000018823B1D0",
-      "catalog_line": 24748,
-      "dump_line": 24748,
-      "matched": true
-    },
-    {
-      "symbol": "Game.Battle.Entities.Player.Camera.BattleCameraModel_TypeInfo",
-      "va": "0x000000018823C210",
-      "catalog_line": 24868,
-      "dump_line": 24868,
-      "matched": true
-    },
-    {
-      "symbol": "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo",
-      "va": "0x000000018823FFD0",
-      "catalog_line": 25324,
-      "dump_line": 25324,
-      "matched": true
-    },
-    {
-      "symbol": "Game.Battle.Entities.Player.BattleAssistance.AimAssistModel_TypeInfo",
-      "va": "0x00000001882027C8",
-      "catalog_line": 17958,
-      "dump_line": 17958,
-      "matched": true
-    },
-    {
-      "symbol": "Game.Battle.EntityModel.Player.PlayerRotationInputModel_TypeInfo",
-      "va": "0x00000001881747A8",
-      "catalog_line": 863,
-      "dump_line": 863,
-      "matched": true
-    },
-    {
-      "symbol": "UnityEngine.Transform_TypeInfo",
-      "va": "0x00000001881B6750",
-      "catalog_line": 8860,
-      "dump_line": 8860,
-      "matched": true
-    },
-    {
-      "symbol": "UnityEngine.Animator_TypeInfo",
-      "va": "0x00000001882199C8",
-      "catalog_line": 20718,
-      "dump_line": 20718,
-      "matched": true
-    },
-    {
-      "symbol": "UnityEngine.GameObject_TypeInfo",
-      "va": "0x00000001881B8A00",
-      "catalog_line": 9123,
-      "dump_line": 9123,
-      "matched": true
-    },
-    {
-      "symbol": "UnityEngine.Component_TypeInfo",
-      "va": "0x000000018820A778",
-      "catalog_line": 18910,
-      "dump_line": 18910,
-      "matched": true
-    },
-    {
-      "symbol": "Models.Models.SkeletonAnimation.SkeletonAnimationModel_TypeInfo",
-      "va": "0x0000000188245820",
-      "catalog_line": 25978,
-      "dump_line": 25978,
-      "matched": true
-    },
-    {
-      "symbol": "Models.Models.WorldEntities.WorldEntitiesModel_TypeInfo",
-      "va": "0x00000001882295C8",
-      "catalog_line": 22634,
-      "dump_line": 22634,
+      "symbol": "Game.Battle.AimTargetModel_TypeInfo",
+      "va": "0x0000000188204660",
+      "catalog_line": 18186,
+      "dump_line": 18186,
       "matched": true
     },
     {
@@ -2273,24 +2270,31 @@
       "matched": true
     },
     {
-      "symbol": "Models.Models.PlayerBattle.PlayerBattleModel_TypeInfo",
-      "va": "0x000000018827C408",
-      "catalog_line": 32496,
-      "dump_line": 32496,
+      "symbol": "Game.Battle.Entities.Player.BattleAssistance.AimAssistModel_TypeInfo",
+      "va": "0x00000001882027C8",
+      "catalog_line": 17958,
+      "dump_line": 17958,
       "matched": true
     },
     {
-      "symbol": "System.Collections.Generic.List_BattleCharacterModel__TypeInfo",
-      "va": "0x0000000188186EE0",
-      "catalog_line": 3086,
-      "dump_line": 3086,
+      "symbol": "Game.Battle.Entities.Player.Camera.BattleCameraModel_TypeInfo",
+      "va": "0x000000018823C210",
+      "catalog_line": 24868,
+      "dump_line": 24868,
       "matched": true
     },
     {
-      "symbol": "Framework.Core.Collections.ReadOnly.Dictionary_int__BattleCharacterModel__TypeInfo",
-      "va": "0x0000000188187538",
-      "catalog_line": 3133,
-      "dump_line": 3133,
+      "symbol": "Game.Battle.Entities.Player.Updaters.BattleAimTargetUpdater_TypeInfo",
+      "va": "0x000000018823B1D0",
+      "catalog_line": 24748,
+      "dump_line": 24748,
+      "matched": true
+    },
+    {
+      "symbol": "Game.Battle.EntityModel.Player.PlayerRotationInputModel_TypeInfo",
+      "va": "0x00000001881747A8",
+      "catalog_line": 863,
+      "dump_line": 863,
       "matched": true
     },
     {
@@ -2301,6 +2305,48 @@
       "matched": true
     },
     {
+      "symbol": "Models.Models.BattleCharacter.BattleCharacterModel_TypeInfo",
+      "va": "0x000000018823FFD0",
+      "catalog_line": 25324,
+      "dump_line": 25324,
+      "matched": true
+    },
+    {
+      "symbol": "Models.Models.PlayerBattle.PlayerBattleModel_TypeInfo",
+      "va": "0x000000018827C408",
+      "catalog_line": 32496,
+      "dump_line": 32496,
+      "matched": true
+    },
+    {
+      "symbol": "Models.Models.PrimitiveModel.PrimitiveModel_PlayerRoleDescription__TypeInfo",
+      "va": "0x00000001882295B8",
+      "catalog_line": 22632,
+      "dump_line": 22632,
+      "matched": true
+    },
+    {
+      "symbol": "Models.Models.Skeleton.SkeletonModel_TypeInfo",
+      "va": "0x0000000188246380",
+      "catalog_line": 26062,
+      "dump_line": 26062,
+      "matched": true
+    },
+    {
+      "symbol": "Models.Models.SkeletonAnimation.SkeletonAnimationModel_TypeInfo",
+      "va": "0x0000000188245820",
+      "catalog_line": 25978,
+      "dump_line": 25978,
+      "matched": true
+    },
+    {
+      "symbol": "Models.Models.WorldEntities.WorldEntitiesModel_TypeInfo",
+      "va": "0x00000001882295C8",
+      "catalog_line": 22634,
+      "dump_line": 22634,
+      "matched": true
+    },
+    {
       "symbol": "System.Collections.Generic.Dictionary_int__BattleCharacterModel__TypeInfo",
       "va": "0x00000001881B9828",
       "catalog_line": 9229,
@@ -2308,10 +2354,38 @@
       "matched": true
     },
     {
-      "symbol": "Game.Battle.AimTargetModel_TypeInfo",
-      "va": "0x0000000188204660",
-      "catalog_line": 18186,
-      "dump_line": 18186,
+      "symbol": "System.Collections.Generic.List_BattleCharacterModel__TypeInfo",
+      "va": "0x0000000188186EE0",
+      "catalog_line": 3086,
+      "dump_line": 3086,
+      "matched": true
+    },
+    {
+      "symbol": "UnityEngine.Animator_TypeInfo",
+      "va": "0x00000001882199C8",
+      "catalog_line": 20718,
+      "dump_line": 20718,
+      "matched": true
+    },
+    {
+      "symbol": "UnityEngine.Component_TypeInfo",
+      "va": "0x000000018820A778",
+      "catalog_line": 18910,
+      "dump_line": 18910,
+      "matched": true
+    },
+    {
+      "symbol": "UnityEngine.GameObject_TypeInfo",
+      "va": "0x00000001881B8A00",
+      "catalog_line": 9123,
+      "dump_line": 9123,
+      "matched": true
+    },
+    {
+      "symbol": "UnityEngine.Transform_TypeInfo",
+      "va": "0x00000001881B6750",
+      "catalog_line": 8860,
+      "dump_line": 8860,
       "matched": true
     }
   ],
