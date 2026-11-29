@@ -134,6 +134,9 @@ static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* i
 static bool NaRead(DWORD pid, ULONGLONG a, void* b, ULONG s) {
     return s <= NA_MAX_XFER && Send(NA_CMD_READ, pid, a, s, nullptr, b);
 }
+static bool NaWrite(DWORD pid, ULONGLONG a, const void* b, ULONG s) {
+    return s <= NA_MAX_XFER && Send(NA_CMD_WRITE, pid, a, s, b, nullptr);
+}
 static bool NaBase(DWORD pid, ULONGLONG* out) {
     if (!Send(NA_CMD_BASE, pid, 0, 0, nullptr, nullptr)) return false;
     *out = *(ULONGLONG*)g_ctx->data;
@@ -161,36 +164,29 @@ static bool NaMod(DWORD pid, const wchar_t* n, ULONGLONG* b, ULONG* s) {
 }
 
 static int run_main(int argc, wchar_t** argv) {
+    UNREFERENCED_PARAMETER(argc);
+    UNREFERENCED_PARAMETER(argv);
+
     g_con = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (g_con == INVALID_HANDLE_VALUE || g_con == NULL) {
-        printf("[!] no console handle (0x%lx)\n", GetLastError());
-    }
-    DWORD mode = 0;
-    if (!GetConsoleMode(g_con, &mode)) {
-        printf("[!] GetConsoleMode failed (%lu) - not a console?\n", GetLastError());
-    } else {
-        SetConsoleMode(g_con, ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_PROCESSED_OUTPUT);
+    if (g_con != INVALID_HANDLE_VALUE && g_con != NULL) {
+        DWORD mode = 0;
+        if (GetConsoleMode(g_con, &mode))
+            SetConsoleMode(g_con, ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_PROCESSED_OUTPUT);
     }
 
     system("cls");
-    std::wstring mapper = L"kdmapper.exe";
-    std::wstring driver = L"na.sys";
-    for (int i = 1; i < argc; i++) {
-        if (!_wcsicmp(argv[i], L"--mapper") && i + 1 < argc) mapper = argv[++i];
-        else if (!_wcsicmp(argv[i], L"--driver") && i + 1 < argc) driver = argv[++i];
-    }
 
     PrintLine();
     Col(C_INFO);
-    printf("  AIMS MAPPER v9                              \n");
+    printf("  AIMS CLIENT v10 (handshake only — no mapping)   \n");
     Reset();
     Col(C_DIM);
-    printf("  map before game, driver wakes on handshake  \n");
+    printf("  assumes driver is already mapped via kdmapper  \n");
     Reset();
     PrintLine();
     printf("\n");
 
-    int step = 1, total = 6;
+    int step = 1, total = 4;
 
     StepBegin(step++, total, "Cleaning stale handoff");
     DeleteFileW(kHandoffPath);
@@ -221,42 +217,13 @@ static int run_main(int argc, wchar_t** argv) {
                            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, NULL);
     if (f == INVALID_HANDLE_VALUE) {
         char b[80];
-        snprintf(b, sizeof(b), "cannot write file (err %lu) - run as admin", GetLastError());
+        snprintf(b, sizeof(b), "cannot write file (err %lu) — run as admin", GetLastError());
         StepFail(b);
         return 1;
     }
     DWORD w = 0;
     WriteFile(f, &h, sizeof(h), &w, NULL);
     CloseHandle(f);
-    StepOK();
-
-    StepBegin(step++, total, "Mapping driver via kdmapper");
-    if (GetFileAttributesW(mapper.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        StepFail("kdmapper.exe missing in same folder"); return 1;
-    }
-    if (GetFileAttributesW(driver.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        StepFail("na.sys missing in same folder"); return 1;
-    }
-    std::wstring cl = mapper + L" " + driver;
-    STARTUPINFOW si;
-    RtlZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi;
-    RtlZeroMemory(&pi, sizeof(pi));
-    if (!CreateProcessW(NULL, (LPWSTR)cl.c_str(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        StepFail("CreateProcess failed"); return 1;
-    }
-    WaitForSingleObject(pi.hProcess, 30000);
-    DWORD kdExit = 0;
-    GetExitCodeProcess(pi.hProcess, &kdExit);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    if (kdExit != 0) {
-        char b[80];
-        snprintf(b, sizeof(b), "kdmapper exit %lu (driver already mapped? reboot & retry)", kdExit);
-        StepFail(b);
-        return 1;
-    }
     StepOK();
 
     StepBegin(step++, total, "Waiting for handshake");
@@ -266,7 +233,11 @@ static int run_main(int argc, wchar_t** argv) {
         Sleep(50);
     }
     if (!g_ctx) {
-        StepFail("timeout (reboot first if you mapped before this run)");
+        StepFail("timeout — driver already claimed by previous client, or not mapped");
+        printf("\n");
+        Col(C_WARN);
+        printf("  if you mapped then crashed earlier, REBOOT then map once + run this client once\n");
+        Reset();
         return 1;
     }
     StepOK();
@@ -280,7 +251,11 @@ static int run_main(int argc, wchar_t** argv) {
         if (gamePid) break;
         Sleep(500);
     }
-    if (!gamePid) { StepFail("robrun.exe not detected in 2 minutes"); return 1; }
+    if (!gamePid) {
+        printf("\n");
+        StepFail("robrun.exe not detected in 2 minutes");
+        return 1;
+    }
     printf("\n");
     Info("game pid: %lu", gamePid);
     Sleep(3000);
