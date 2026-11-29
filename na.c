@@ -1,4 +1,4 @@
-/* na.c v7 — compiles clean. no pack, no C_ASSERT, no SAL-conflict param names. */
+/* na.c v8 — final. ZwCreateFile used for all file opens. */
 #include <ntifs.h>
 #include <ntimage.h>
 
@@ -73,7 +73,6 @@ static volatile LONG64 g_cr3    = 0;
 typedef PVOID (NTAPI *PFN_GetPeb)(PEPROCESS);
 static PFN_GetPeb NaGetPebFn = NULL;
 
-/* forward decls */
 static VOID NaHandshakeThread(PVOID);
 static VOID NaWorker(PVOID);
 
@@ -111,7 +110,6 @@ static PVOID NaGetPeb(PEPROCESS p) {
     return NULL;
 }
 
-/* ---- CR3 walk ---- */
 #define PTE_PRES  0x1ULL
 #define PTE_LARGE 0x80ULL
 #define PFN_MASK  0x000FFFFFFFFFF000ULL
@@ -183,7 +181,6 @@ static ULONGLONG NaGetCr3(ULONG pid) {
     return cr3;
 }
 
-/* ---- attach fallback ---- */
 typedef NTSTATUS (*FN_CB)(PEPROCESS, PVOID);
 
 static NTSTATUS NaWithAttach(ULONG pid, FN_CB cb, PVOID arg) {
@@ -191,7 +188,7 @@ static NTSTATUS NaWithAttach(ULONG pid, FN_CB cb, PVOID arg) {
     NTSTATUS st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)pid, &p);
     if (!NT_SUCCESS(st)) return st;
     KAPC_STATE apc;
-    KeStackAttachProcess(p, &apc);
+    KeStackAttachProcess((PRKPROCESS)p, &apc);
     st = cb(p, arg);
     KeUnstackDetachProcess(&apc);
     ObDereferenceObject(p);
@@ -397,7 +394,7 @@ static VOID NaWorker(PVOID unused) {
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-/* ---- handoff file I/O ---- */
+/* ---- handoff I/O using ZwCreateFile (11-arg) ---- */
 static const WCHAR kHandoffPath[] = L"\\SystemRoot\\Temp\\nvcache\\a.dat";
 static const WCHAR kHandoffDir[]  = L"\\SystemRoot\\Temp\\nvcache";
 
@@ -406,10 +403,11 @@ static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
     RtlInitUnicodeString(&us, kHandoffPath);
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE h;
+    HANDLE h = NULL;
     IO_STATUS_BLOCK iosb;
-    NTSTATUS st = ZwOpenFile(&h, GENERIC_READ, &oa, &iosb, FILE_SHARE_READ,
-                             FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    NTSTATUS st = ZwCreateFile(&h, GENERIC_READ, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                               FILE_SHARE_READ, FILE_OPEN,
+                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(st)) return st;
     FILE_STANDARD_INFORMATION fsi;
     st = ZwQueryInformationFile(h, &iosb, &fsi, sizeof(fsi), FileStandardInformation);
@@ -430,10 +428,12 @@ static void NaDeleteHandoff(void) {
     RtlInitUnicodeString(&us, kHandoffPath);
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE h;
+    HANDLE h = NULL;
     IO_STATUS_BLOCK iosb;
-    if (NT_SUCCESS(ZwOpenFile(&h, DELETE, &oa, &iosb, FILE_SHARE_DELETE,
-                              FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
+    NTSTATUS st = ZwCreateFile(&h, DELETE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                               FILE_SHARE_DELETE, FILE_OPEN,
+                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (NT_SUCCESS(st)) {
         FILE_DISPOSITION_INFORMATION fdi;
         fdi.DeleteFile = TRUE;
         ZwSetInformationFile(h, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
@@ -443,9 +443,11 @@ static void NaDeleteHandoff(void) {
     RtlInitUnicodeString(&ud, kHandoffDir);
     OBJECT_ATTRIBUTES oad;
     InitializeObjectAttributes(&oad, &ud, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE hd;
-    if (NT_SUCCESS(ZwOpenFile(&hd, DELETE, &oad, &iosb, 0,
-                              FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0))) {
+    HANDLE hd = NULL;
+    st = ZwCreateFile(&hd, DELETE, &oad, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                      0, FILE_OPEN,
+                      FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0);
+    if (NT_SUCCESS(st)) {
         FILE_DISPOSITION_INFORMATION fdi;
         fdi.DeleteFile = TRUE;
         ZwSetInformationFile(hd, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
@@ -456,7 +458,6 @@ static void NaDeleteHandoff(void) {
 static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
     if (pH->Magic != NA_MAGIC || !pH->Pid || !pH->UserVa || !pH->Key)
         return STATUS_INVALID_PARAMETER;
-    /* runtime struct size check — catches any layout mismatch cleanly */
     if (pH->StructSize != (ULONG)sizeof(NA_CTX))
         return STATUS_REVISION_MISMATCH;
     g_key = pH->Key;
@@ -505,7 +506,7 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
 
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE th;
+    HANDLE th = NULL;
     st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL, NaWorker, NULL);
     if (!NT_SUCCESS(st)) {
         KeStackAttachProcess((PRKPROCESS)target, &apc);
@@ -514,9 +515,7 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
         IoFreeMdl(g_mdl);
         ExFreePoolWithTag(pool, NA_POOL_TAG);
         ObDereferenceObject(target);
-        g_ctx = NULL;
-        g_mdl = NULL;
-        g_userVa = NULL;
+        g_ctx = NULL; g_mdl = NULL; g_userVa = NULL;
         return st;
     }
     ZwClose(th);
@@ -557,7 +556,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING reg) {
     }
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE th;
+    HANDLE th = NULL;
     NTSTATUS st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL,
                                         NaHandshakeThread, NULL);
     if (NT_SUCCESS(st)) ZwClose(th);
