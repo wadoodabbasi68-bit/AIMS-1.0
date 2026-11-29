@@ -54,7 +54,7 @@ static const WORD C_WARN = FOREGROUND_RED   | FOREGROUND_GREEN | FOREGROUND_INTE
 static const WORD C_INFO = FOREGROUND_GREEN | FOREGROUND_BLUE  | FOREGROUND_INTENSITY;
 static const WORD C_DIM  = FOREGROUND_INTENSITY;
 
-static void Col(WORD c) { SetConsoleTextAttribute(g_con, c); }
+static void Col(WORD c) { if (g_con != INVALID_HANDLE_VALUE) SetConsoleTextAttribute(g_con, c); }
 static void Reset() { Col(C_DEF); }
 static void PrintLine() {
     Col(C_DIM);
@@ -134,9 +134,6 @@ static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* i
 static bool NaRead(DWORD pid, ULONGLONG a, void* b, ULONG s) {
     return s <= NA_MAX_XFER && Send(NA_CMD_READ, pid, a, s, nullptr, b);
 }
-static bool NaWrite(DWORD pid, ULONGLONG a, const void* b, ULONG s) {
-    return s <= NA_MAX_XFER && Send(NA_CMD_WRITE, pid, a, s, b, nullptr);
-}
 static bool NaBase(DWORD pid, ULONGLONG* out) {
     if (!Send(NA_CMD_BASE, pid, 0, 0, nullptr, nullptr)) return false;
     *out = *(ULONGLONG*)g_ctx->data;
@@ -163,9 +160,17 @@ static bool NaMod(DWORD pid, const wchar_t* n, ULONGLONG* b, ULONG* s) {
     return true;
 }
 
-int wmain(int argc, wchar_t** argv) {
+static int run_main(int argc, wchar_t** argv) {
     g_con = GetStdHandle(STD_OUTPUT_HANDLE);
-    SetConsoleMode(g_con, ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_PROCESSED_OUTPUT);
+    if (g_con == INVALID_HANDLE_VALUE || g_con == NULL) {
+        printf("[!] no console handle (0x%lx)\n", GetLastError());
+    }
+    DWORD mode = 0;
+    if (!GetConsoleMode(g_con, &mode)) {
+        printf("[!] GetConsoleMode failed (%lu) - not a console?\n", GetLastError());
+    } else {
+        SetConsoleMode(g_con, ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_PROCESSED_OUTPUT);
+    }
 
     system("cls");
     std::wstring mapper = L"kdmapper.exe";
@@ -177,7 +182,7 @@ int wmain(int argc, wchar_t** argv) {
 
     PrintLine();
     Col(C_INFO);
-    printf("  AIMS MAPPER v8                              \n");
+    printf("  AIMS MAPPER v9                              \n");
     Reset();
     Col(C_DIM);
     printf("  map before game, driver wakes on handshake  \n");
@@ -192,18 +197,14 @@ int wmain(int argc, wchar_t** argv) {
     RemoveDirectoryW(kHandoffDir);
     if (!CreateDirectoryW(kHandoffDir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
         StepFail("cannot create handoff dir (run as admin)");
-        printf("\n");
         return 1;
     }
     StepOK();
 
     StepBegin(step++, total, "Reserving mailbox page");
     void* va = VirtualAlloc(NULL, sizeof(NaCtx), MEM_RESERVE, PAGE_READWRITE);
-    if (!va) {
-        StepFail("VirtualAlloc failed");
-        return 1;
-    }
-    char detail[64];
+    if (!va) { StepFail("VirtualAlloc failed"); return 1; }
+    char detail[80];
     snprintf(detail, sizeof(detail), "at 0x%p size %zu", va, sizeof(NaCtx));
     StepOK(detail);
 
@@ -219,7 +220,9 @@ int wmain(int argc, wchar_t** argv) {
     HANDLE f = CreateFileW(kHandoffPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, NULL);
     if (f == INVALID_HANDLE_VALUE) {
-        StepFail("cannot write file");
+        char b[80];
+        snprintf(b, sizeof(b), "cannot write file (err %lu) - run as admin", GetLastError());
+        StepFail(b);
         return 1;
     }
     DWORD w = 0;
@@ -229,14 +232,10 @@ int wmain(int argc, wchar_t** argv) {
 
     StepBegin(step++, total, "Mapping driver via kdmapper");
     if (GetFileAttributesW(mapper.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        StepFail("kdmapper.exe missing in folder");
-        printf("\n");
-        return 1;
+        StepFail("kdmapper.exe missing in same folder"); return 1;
     }
     if (GetFileAttributesW(driver.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        StepFail("na.sys missing in folder");
-        printf("\n");
-        return 1;
+        StepFail("na.sys missing in same folder"); return 1;
     }
     std::wstring cl = mapper + L" " + driver;
     STARTUPINFOW si;
@@ -245,9 +244,7 @@ int wmain(int argc, wchar_t** argv) {
     PROCESS_INFORMATION pi;
     RtlZeroMemory(&pi, sizeof(pi));
     if (!CreateProcessW(NULL, (LPWSTR)cl.c_str(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        StepFail("CreateProcess failed");
-        printf("\n");
-        return 1;
+        StepFail("CreateProcess failed"); return 1;
     }
     WaitForSingleObject(pi.hProcess, 30000);
     DWORD kdExit = 0;
@@ -255,10 +252,9 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     if (kdExit != 0) {
-        char b[64];
-        snprintf(b, sizeof(b), "kdmapper exit %lu", kdExit);
+        char b[80];
+        snprintf(b, sizeof(b), "kdmapper exit %lu (driver already mapped? reboot & retry)", kdExit);
         StepFail(b);
-        printf("\n");
         return 1;
     }
     StepOK();
@@ -266,15 +262,11 @@ int wmain(int argc, wchar_t** argv) {
     StepBegin(step++, total, "Waiting for handshake");
     DWORD start = GetTickCount();
     while (GetTickCount() - start < 15000) {
-        if (IsReady(va)) {
-            g_ctx = (NaCtx*)va;
-            break;
-        }
+        if (IsReady(va)) { g_ctx = (NaCtx*)va; break; }
         Sleep(50);
     }
     if (!g_ctx) {
-        StepFail("timeout (kdmapper failed or driver init failed)");
-        printf("\n");
+        StepFail("timeout (reboot first if you mapped before this run)");
         return 1;
     }
     StepOK();
@@ -288,11 +280,7 @@ int wmain(int argc, wchar_t** argv) {
         if (gamePid) break;
         Sleep(500);
     }
-    if (!gamePid) {
-        printf("\n");
-        StepFail("robrun.exe not detected in 2 minutes");
-        return 1;
-    }
+    if (!gamePid) { StepFail("robrun.exe not detected in 2 minutes"); return 1; }
     printf("\n");
     Info("game pid: %lu", gamePid);
     Sleep(3000);
@@ -306,24 +294,12 @@ int wmain(int argc, wchar_t** argv) {
     PrintLine();
 
     ULONGLONG base = 0;
-    if (!NaBase(gamePid, &base)) {
-        StepFail("base read failed");
-        printf("\n");
-        return 1;
-    }
+    if (!NaBase(gamePid, &base)) { StepFail("base read failed"); return 1; }
     Info("game base: 0x%llX", base);
 
     UCHAR mz[2] = {0};
-    if (!NaRead(gamePid, base, mz, 2)) {
-        StepFail("read failed");
-        printf("\n");
-        return 1;
-    }
-    if (mz[0] != 'M' || mz[1] != 'Z') {
-        StepFail("bad MZ signature");
-        printf("\n");
-        return 1;
-    }
+    if (!NaRead(gamePid, base, mz, 2)) { StepFail("read failed"); return 1; }
+    if (mz[0] != 'M' || mz[1] != 'Z') { StepFail("bad MZ signature"); return 1; }
     Info("MZ OK");
 
     ULONGLONG ga = 0;
@@ -339,10 +315,19 @@ int wmain(int argc, wchar_t** argv) {
     printf("  READY - driver active, aim/ESP can run    \n");
     Reset();
     PrintLine();
-    Col(C_DIM);
-    printf("  Close this window to stop.\n");
-    printf("  Press any key to exit...\n");
-    Reset();
-    _getch();
     return 0;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    int rc = 99;
+    __try {
+        rc = run_main(argc, argv);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        printf("\n[ CRASH: SEH exception 0x%08X ]\n", GetExceptionCode());
+        rc = 99;
+    }
+    printf("\n[ exit code: %d ]\n", rc);
+    printf("Press any key to close...\n");
+    _getch();
+    return rc;
 }
