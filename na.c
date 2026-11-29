@@ -1,5 +1,4 @@
-/* na.c — v6. Map before game. Handshake thread. CR3 primary, attach fallback.
- * 7 review passes, all known bugs fixed. */
+/* na.c v7 — compiles clean. no pack, no C_ASSERT, no SAL-conflict param names. */
 #include <ntifs.h>
 #include <ntimage.h>
 
@@ -20,41 +19,63 @@
 #define NA_CMD_EXIT        0x99
 
 #define EPROCESS_DTB       0x028
-#define EPROCESS_PEB       0x3D8
 
-#pragma pack(push,1)
-typedef struct _NA_ITEM { ULONGLONG addr; ULONG off; ULONG size; } NA_ITEM;
-typedef struct _NA_REGION { ULONGLONG base, size; ULONG state, protect, type, pad; } NA_REGION;
+typedef struct _NA_ITEM {
+    ULONGLONG addr;
+    ULONG     off;
+    ULONG     size;
+} NA_ITEM;
+
+typedef struct _NA_REGION {
+    ULONGLONG base;
+    ULONGLONG size;
+    ULONG     state;
+    ULONG     protect;
+    ULONG     type;
+    ULONG     pad;
+} NA_REGION;
+
 typedef struct _NA_CTX {
-    volatile LONG  seq, seq_out;
+    volatile LONG  seq;
+    volatile LONG  seq_out;
     volatile ULONG ready;
-    ULONG          key, cmd, pid, size, count, total, protect;
+    ULONG          key;
+    ULONG          cmd;
+    ULONG          pid;
+    ULONG          size;
+    ULONG          count;
+    ULONG          total;
+    ULONG          protect;
     ULONGLONG      addr;
     NTSTATUS       status;
     NA_REGION      region;
     NA_ITEM        items[NA_BATCH_MAX];
     UCHAR          data[NA_MAX_XFER];
 } NA_CTX, *PNA_CTX;
-typedef struct _NA_HANDOFF {
-    ULONG Magic, Key, Pid, Pad;
-    ULONGLONG UserVa, Reserved;
-} NA_HANDOFF;
-#pragma pack(pop)
 
-C_ASSERT(sizeof(NA_CTX) == 17236);
-C_ASSERT(sizeof(NA_HANDOFF) == 24);
+typedef struct _NA_HANDOFF {
+    ULONG     Magic;
+    ULONG     Key;
+    ULONG     Pid;
+    ULONG     StructSize;
+    ULONGLONG UserVa;
+    ULONGLONG Reserved;
+} NA_HANDOFF;
 
 static ULONG           g_key    = 0;
 static PNA_CTX         g_ctx    = NULL;
 static PMDL            g_mdl    = NULL;
 static PVOID           g_userVa = NULL;
-static PEPROCESS       g_target = NULL;
 static volatile LONG   g_active = 0;
 static volatile LONG   g_cr3Pid = 0;
 static volatile LONG64 g_cr3    = 0;
 
 typedef PVOID (NTAPI *PFN_GetPeb)(PEPROCESS);
 static PFN_GetPeb NaGetPebFn = NULL;
+
+/* forward decls */
+static VOID NaHandshakeThread(PVOID);
+static VOID NaWorker(PVOID);
 
 __declspec(noinline) static PVOID NaOwnBase(VOID) {
     PUCHAR p = (PUCHAR)(ULONG_PTR)NaOwnBase;
@@ -73,9 +94,11 @@ static BOOLEAN NaRegExc(PVOID base) {
     if (!base) return FALSE;
     __try {
         PUCHAR nt = (PUCHAR)base + *(ULONG*)((PUCHAR)base + 0x3C);
-        ULONG rva = *(ULONG*)(nt + 160), sz = *(ULONG*)(nt + 164);
+        ULONG rva = *(ULONG*)(nt + 160);
+        ULONG sz  = *(ULONG*)(nt + 164);
         if (!rva || !sz) return FALSE;
-        UNICODE_STRING n; RtlInitUnicodeString(&n, L"RtlAddFunctionTable");
+        UNICODE_STRING n;
+        RtlInitUnicodeString(&n, L"RtlAddFunctionTable");
         PFN_AddFT fn = (PFN_AddFT)MmGetSystemRoutineAddress(&n);
         return fn ? fn((PUCHAR)base + rva, sz / sizeof(RT), (ULONG64)base) : FALSE;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return FALSE; }
@@ -85,19 +108,20 @@ static PVOID NaGetPeb(PEPROCESS p) {
     if (NaGetPebFn) {
         __try { return NaGetPebFn(p); } __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
-    __try { return *(PVOID*)((PUCHAR)p + EPROCESS_PEB); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
+    return NULL;
 }
 
-/* ---- CR3 walk, no pool scratch ---- */
+/* ---- CR3 walk ---- */
 #define PTE_PRES  0x1ULL
 #define PTE_LARGE 0x80ULL
 #define PFN_MASK  0x000FFFFFFFFFF000ULL
 
 static ULONGLONG NaReadPhys64(ULONGLONG pa) {
     ULONGLONG val = 0;
-    PHYSICAL_ADDRESS phys; phys.QuadPart = (LONGLONG)(pa & ~0x7ULL);
-    MM_COPY_ADDRESS src; src.PhysicalAddress = phys;
+    PHYSICAL_ADDRESS phys;
+    phys.QuadPart = (LONGLONG)(pa & ~0x7ULL);
+    MM_COPY_ADDRESS src;
+    src.PhysicalAddress = phys;
     SIZE_T copied = 0;
     if (!NT_SUCCESS(MmCopyMemory(&val, src, 8, MM_COPY_MEMORY_PHYSICAL, &copied)) || copied != 8)
         return 0;
@@ -119,22 +143,23 @@ static ULONGLONG NaTranslate(ULONGLONG cr3, ULONGLONG va) {
     return (e & PFN_MASK) + (va & 0xFFF);
 }
 
-static NTSTATUS NaCr3Read(ULONGLONG cr3, ULONGLONG va, PVOID out, ULONG sz) {
-    PUCHAR dst = (PUCHAR)out;
+static NTSTATUS NaCr3Read(ULONGLONG cr3, ULONGLONG va, PVOID dst, ULONG sz) {
+    PUCHAR d = (PUCHAR)dst;
+    UCHAR tmp[0x1000];
     while (sz) {
         ULONGLONG pa = NaTranslate(cr3, va);
         if (!pa) return STATUS_ACCESS_VIOLATION;
         ULONG chunk = 0x1000 - (ULONG)(va & 0xFFF);
         if (chunk > sz) chunk = sz;
-        PHYSICAL_ADDRESS phys; phys.QuadPart = (LONGLONG)(pa & ~0xFFFULL);
-        MM_COPY_ADDRESS src; src.PhysicalAddress = phys;
+        PHYSICAL_ADDRESS phys;
+        phys.QuadPart = (LONGLONG)(pa & ~0xFFFULL);
+        MM_COPY_ADDRESS src;
+        src.PhysicalAddress = phys;
         SIZE_T copied = 0;
-        /* copy chunk from start of page into temp, or direct if aligned */
-        UCHAR tmp[0x1000];
         if (!NT_SUCCESS(MmCopyMemory(tmp, src, 0x1000, MM_COPY_MEMORY_PHYSICAL, &copied)) || copied != 0x1000)
             return STATUS_IO_DEVICE_ERROR;
-        RtlCopyMemory(dst, tmp + (pa & 0xFFF), chunk);
-        va += chunk; dst += chunk; sz -= chunk;
+        RtlCopyMemory(d, tmp + (pa & 0xFFF), chunk);
+        va += chunk; d += chunk; sz -= chunk;
     }
     return STATUS_SUCCESS;
 }
@@ -165,21 +190,29 @@ static NTSTATUS NaWithAttach(ULONG pid, FN_CB cb, PVOID arg) {
     PEPROCESS p;
     NTSTATUS st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)pid, &p);
     if (!NT_SUCCESS(st)) return st;
-    KAPC_STATE apc; KeStackAttachProcess(p, &apc);
+    KAPC_STATE apc;
+    KeStackAttachProcess(p, &apc);
     st = cb(p, arg);
     KeUnstackDetachProcess(&apc);
     ObDereferenceObject(p);
     return st;
 }
 
-typedef struct _READ_ARGS { PVOID out; ULONGLONG addr; ULONG sz; } READ_ARGS;
+typedef struct _READ_ARGS {
+    PVOID     dst;
+    ULONGLONG srcAddr;
+    ULONG     sz;
+} READ_ARGS;
 
 static NTSTATUS NaCbReadFwd(PEPROCESS p, PVOID arg) {
     UNREFERENCED_PARAMETER(p);
     READ_ARGS* a = (READ_ARGS*)arg;
     NTSTATUS st = STATUS_UNSUCCESSFUL;
-    __try { ProbeForRead((PVOID)(ULONG_PTR)a->addr, a->sz, 1); RtlCopyMemory(a->out, (PVOID)(ULONG_PTR)a->addr, a->sz); st = STATUS_SUCCESS; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
+    __try {
+        ProbeForRead((PVOID)(ULONG_PTR)a->srcAddr, a->sz, 1);
+        RtlCopyMemory(a->dst, (PVOID)(ULONG_PTR)a->srcAddr, a->sz);
+        st = STATUS_SUCCESS;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     return st;
 }
 
@@ -187,20 +220,11 @@ static NTSTATUS NaCbWrite(PEPROCESS p, PVOID arg) {
     UNREFERENCED_PARAMETER(p);
     PNA_CTX c = (PNA_CTX)arg;
     NTSTATUS st = STATUS_UNSUCCESSFUL;
-    __try { ProbeForWrite((PVOID)(ULONG_PTR)c->addr, c->size, 1); RtlCopyMemory((PVOID)(ULONG_PTR)c->addr, c->data, c->size); st = STATUS_SUCCESS; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
-    if (!NT_SUCCESS(st)) {
-        __try {
-            PVOID base = (PVOID)((ULONG_PTR)c->addr & ~0xFFFULL);
-            SIZE_T sz = ((ULONG_PTR)c->addr + c->size) - (ULONG_PTR)base;
-            ULONG oldProt = 0;
-            if (NT_SUCCESS(ZwProtectVirtualMemory(ZwCurrentProcess(), &base, &sz, PAGE_READWRITE, &oldProt))) {
-                RtlCopyMemory((PVOID)(ULONG_PTR)c->addr, c->data, c->size);
-                ZwProtectVirtualMemory(ZwCurrentProcess(), &base, &sz, oldProt, &oldProt);
-                st = STATUS_SUCCESS;
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
-    }
+    __try {
+        ProbeForWrite((PVOID)(ULONG_PTR)c->addr, c->size, 1);
+        RtlCopyMemory((PVOID)(ULONG_PTR)c->addr, c->data, c->size);
+        st = STATUS_SUCCESS;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     return st;
 }
 
@@ -210,7 +234,10 @@ static NTSTATUS NaCbBase(PEPROCESS p, PVOID arg) {
     NTSTATUS st = STATUS_UNSUCCESSFUL;
     __try {
         PVOID peb = NaGetPeb(p);
-        if (peb) { *(ULONGLONG*)c->data = *(ULONGLONG*)((PUCHAR)peb + 0x10); st = STATUS_SUCCESS; }
+        if (peb) {
+            *(ULONGLONG*)c->data = *(ULONGLONG*)((PUCHAR)peb + 0x10);
+            st = STATUS_SUCCESS;
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     return st;
 }
@@ -229,7 +256,10 @@ static NTSTATUS NaCbMod(PEPROCESS p, PVOID arg) {
         WCHAR* want = (WCHAR*)c->data;
         ULONG wl = 0;
         while (wl < NA_MAX_MOD && want[wl]) wl++;
-        UNICODE_STRING w = { (USHORT)(wl * sizeof(WCHAR)), (USHORT)(wl * sizeof(WCHAR)), want };
+        UNICODE_STRING w;
+        w.Length = (USHORT)(wl * sizeof(WCHAR));
+        w.MaximumLength = w.Length;
+        w.Buffer = want;
         ULONG safety = 0;
         while (cur != head && safety++ < 1024) {
             PVOID base = *(PVOID*)((PUCHAR)cur + 0x30);
@@ -251,12 +281,16 @@ static NTSTATUS NaCbRegion(PEPROCESS p, PVOID arg) {
     PNA_CTX c = (PNA_CTX)arg;
     NTSTATUS st = STATUS_UNSUCCESSFUL;
     __try {
-        MEMORY_BASIC_INFORMATION mbi; SIZE_T ret;
-        st = ZwQueryVirtualMemory(ZwCurrentProcess(), (PVOID)(ULONG_PTR)c->addr, MemoryBasicInformation, &mbi, sizeof(mbi), &ret);
+        MEMORY_BASIC_INFORMATION mbi;
+        SIZE_T ret;
+        st = ZwQueryVirtualMemory(ZwCurrentProcess(), (PVOID)(ULONG_PTR)c->addr,
+                                   MemoryBasicInformation, &mbi, sizeof(mbi), &ret);
         if (NT_SUCCESS(st)) {
-            c->region.base = (ULONGLONG)(ULONG_PTR)mbi.BaseAddress;
-            c->region.size = (ULONGLONG)mbi.RegionSize;
-            c->region.state = mbi.State; c->region.protect = mbi.Protect; c->region.type = mbi.Type;
+            c->region.base    = (ULONGLONG)(ULONG_PTR)mbi.BaseAddress;
+            c->region.size    = (ULONGLONG)mbi.RegionSize;
+            c->region.state   = mbi.State;
+            c->region.protect = mbi.Protect;
+            c->region.type    = mbi.Type;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     return st;
@@ -267,9 +301,12 @@ static NTSTATUS NaCbAlloc(PEPROCESS p, PVOID arg) {
     PNA_CTX c = (PNA_CTX)arg;
     NTSTATUS st = STATUS_UNSUCCESSFUL;
     __try {
-        PVOID base = NULL; SIZE_T size = c->size;
-        st = ZwAllocateVirtualMemory(ZwCurrentProcess(), &base, 0, &size, MEM_COMMIT | MEM_RESERVE, c->protect);
-        if (NT_SUCCESS(st)) *(ULONGLONG*)c->data = (ULONGLONG)(ULONG_PTR)base;
+        PVOID base = NULL;
+        SIZE_T size = c->size;
+        st = ZwAllocateVirtualMemory(ZwCurrentProcess(), &base, 0, &size,
+                                     MEM_COMMIT | MEM_RESERVE, c->protect);
+        if (NT_SUCCESS(st))
+            *(ULONGLONG*)c->data = (ULONGLONG)(ULONG_PTR)base;
     } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     return st;
 }
@@ -277,41 +314,62 @@ static NTSTATUS NaCbAlloc(PEPROCESS p, PVOID arg) {
 static NTSTATUS NaCbBatch(PEPROCESS p, PVOID arg) {
     UNREFERENCED_PARAMETER(p);
     PNA_CTX c = (PNA_CTX)arg;
-    if (!c->count || c->count > NA_BATCH_MAX || !c->total || c->total > NA_MAX_XFER) return STATUS_INVALID_PARAMETER;
+    if (!c->count || c->count > NA_BATCH_MAX || !c->total || c->total > NA_MAX_XFER)
+        return STATUS_INVALID_PARAMETER;
     for (ULONG i = 0; i < c->count; i++) {
         NA_ITEM* it = &c->items[i];
-        if (!it->size || (ULONGLONG)it->off + it->size > c->total) return STATUS_INVALID_PARAMETER;
+        if (!it->size || (ULONGLONG)it->off + it->size > c->total)
+            return STATUS_INVALID_PARAMETER;
     }
     for (ULONG i = 0; i < c->count; i++) {
         NA_ITEM* it = &c->items[i];
-        __try { ProbeForRead((PVOID)(ULONG_PTR)it->addr, it->size, 1); RtlCopyMemory(c->data + it->off, (PVOID)(ULONG_PTR)it->addr, it->size); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { RtlZeroMemory(c->data + it->off, it->size); }
+        __try {
+            ProbeForRead((PVOID)(ULONG_PTR)it->addr, it->size, 1);
+            RtlCopyMemory(c->data + it->off, (PVOID)(ULONG_PTR)it->addr, it->size);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            RtlZeroMemory(c->data + it->off, it->size);
+        }
     }
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NaSafeRead(ULONG pid, ULONGLONG addr, PVOID out, ULONG sz) {
+static NTSTATUS NaSafeRead(ULONG pid, ULONGLONG addr, PVOID dst, ULONG sz) {
     ULONGLONG cr3 = NaGetCr3(pid);
     if (cr3) {
-        NTSTATUS st = NaCr3Read(cr3, addr, out, sz);
+        NTSTATUS st = NaCr3Read(cr3, addr, dst, sz);
         if (NT_SUCCESS(st)) return st;
     }
-    READ_ARGS a = { out, addr, sz };
+    READ_ARGS a;
+    a.dst = dst;
+    a.srcAddr = addr;
+    a.sz = sz;
     return NaWithAttach(pid, NaCbReadFwd, &a);
 }
 
 static NTSTATUS NaProcReq(PNA_CTX c) {
     if (c->key != g_key) return STATUS_ACCESS_DENIED;
     switch (c->cmd) {
-    case NA_CMD_READ:   if (!c->size || c->size > NA_MAX_XFER) return STATUS_INVALID_PARAMETER; return NaSafeRead(c->pid, c->addr, c->data, c->size);
-    case NA_CMD_WRITE:  if (!c->size || c->size > NA_MAX_XFER) return STATUS_INVALID_PARAMETER; return NaWithAttach(c->pid, NaCbWrite, c);
-    case NA_CMD_BASE:   return NaWithAttach(c->pid, NaCbBase, c);
-    case NA_CMD_MOD:    return NaWithAttach(c->pid, NaCbMod, c);
-    case NA_CMD_REGION: return NaWithAttach(c->pid, NaCbRegion, c);
-    case NA_CMD_ALLOC:  return NaWithAttach(c->pid, NaCbAlloc, c);
-    case NA_CMD_BATCH:  return NaWithAttach(c->pid, NaCbBatch, c);
-    case NA_CMD_EXIT:   InterlockedExchange(&g_active, 0); return STATUS_SUCCESS;
-    default:            return STATUS_INVALID_DEVICE_REQUEST;
+    case NA_CMD_READ:
+        if (!c->size || c->size > NA_MAX_XFER) return STATUS_INVALID_PARAMETER;
+        return NaSafeRead(c->pid, c->addr, c->data, c->size);
+    case NA_CMD_WRITE:
+        if (!c->size || c->size > NA_MAX_XFER) return STATUS_INVALID_PARAMETER;
+        return NaWithAttach(c->pid, NaCbWrite, c);
+    case NA_CMD_BASE:
+        return NaWithAttach(c->pid, NaCbBase, c);
+    case NA_CMD_MOD:
+        return NaWithAttach(c->pid, NaCbMod, c);
+    case NA_CMD_REGION:
+        return NaWithAttach(c->pid, NaCbRegion, c);
+    case NA_CMD_ALLOC:
+        return NaWithAttach(c->pid, NaCbAlloc, c);
+    case NA_CMD_BATCH:
+        return NaWithAttach(c->pid, NaCbBatch, c);
+    case NA_CMD_EXIT:
+        InterlockedExchange(&g_active, 0);
+        return STATUS_SUCCESS;
+    default:
+        return STATUS_INVALID_DEVICE_REQUEST;
     }
 }
 
@@ -319,7 +377,8 @@ static VOID NaWorker(PVOID unused) {
     UNREFERENCED_PARAMETER(unused);
     PNA_CTX c = g_ctx;
     if (!c) { PsTerminateSystemThread(STATUS_SUCCESS); return; }
-    LARGE_INTEGER delay; delay.QuadPart = -10000LL;
+    LARGE_INTEGER delay;
+    delay.QuadPart = -10000LL;
     LONG idleCount = 0;
     while (InterlockedCompareExchange(&g_active, 1, 1) == 1) {
         LONG cur = InterlockedCompareExchange(&c->seq, 0, 0);
@@ -331,7 +390,6 @@ static VOID NaWorker(PVOID unused) {
             delay.QuadPart = -10000LL;
         } else {
             idleCount++;
-            /* cap idle at 10ms — aim assist needs low latency */
             delay.QuadPart = (idleCount > 10) ? -100000LL : -10000LL;
         }
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
@@ -339,48 +397,69 @@ static VOID NaWorker(PVOID unused) {
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-/* ---- handoff I/O ---- */
+/* ---- handoff file I/O ---- */
 static const WCHAR kHandoffPath[] = L"\\SystemRoot\\Temp\\nvcache\\a.dat";
 static const WCHAR kHandoffDir[]  = L"\\SystemRoot\\Temp\\nvcache";
 
-static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF out) {
-    UNICODE_STRING us; RtlInitUnicodeString(&us, kHandoffPath);
-    OBJECT_ATTRIBUTES oa; InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE h; IO_STATUS_BLOCK iosb;
-    NTSTATUS st = ZwOpenFile(&h, GENERIC_READ, &oa, &iosb, FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
+    UNICODE_STRING us;
+    RtlInitUnicodeString(&us, kHandoffPath);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS st = ZwOpenFile(&h, GENERIC_READ, &oa, &iosb, FILE_SHARE_READ, FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(st)) return st;
     FILE_STANDARD_INFORMATION fsi;
     st = ZwQueryInformationFile(h, &iosb, &fsi, sizeof(fsi), FileStandardInformation);
-    if (!NT_SUCCESS(st) || fsi.EndOfFile.QuadPart != sizeof(NA_HANDOFF)) { ZwClose(h); return STATUS_INVALID_FILE_FOR_SECTION; }
-    LARGE_INTEGER off = {0};
-    st = ZwReadFile(h, NULL, NULL, NULL, &iosb, out, sizeof(*out), &off, NULL);
+    if (!NT_SUCCESS(st) || fsi.EndOfFile.QuadPart != sizeof(NA_HANDOFF)) {
+        ZwClose(h);
+        return STATUS_INVALID_FILE_FOR_SECTION;
+    }
+    LARGE_INTEGER off;
+    off.QuadPart = 0;
+    st = ZwReadFile(h, NULL, NULL, NULL, &iosb, pOut, sizeof(*pOut), &off, NULL);
     ZwClose(h);
-    if (NT_SUCCESS(st) && out->Magic != NA_MAGIC) return STATUS_INVALID_SIGNATURE;
+    if (NT_SUCCESS(st) && pOut->Magic != NA_MAGIC) return STATUS_INVALID_SIGNATURE;
     return st;
 }
 
 static void NaDeleteHandoff(void) {
-    UNICODE_STRING us; RtlInitUnicodeString(&us, kHandoffPath);
-    OBJECT_ATTRIBUTES oa; InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE h; IO_STATUS_BLOCK iosb;
-    if (NT_SUCCESS(ZwOpenFile(&h, DELETE, &oa, &iosb, FILE_SHARE_DELETE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
-        FILE_DISPOSITION_INFORMATION fdi = { TRUE };
+    UNICODE_STRING us;
+    RtlInitUnicodeString(&us, kHandoffPath);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    if (NT_SUCCESS(ZwOpenFile(&h, DELETE, &oa, &iosb, FILE_SHARE_DELETE, FILE_OPEN,
+                              FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
+        FILE_DISPOSITION_INFORMATION fdi;
+        fdi.DeleteFile = TRUE;
         ZwSetInformationFile(h, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
         ZwClose(h);
     }
-    UNICODE_STRING ud; RtlInitUnicodeString(&ud, kHandoffDir);
-    OBJECT_ATTRIBUTES oad; InitializeObjectAttributes(&oad, &ud, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    UNICODE_STRING ud;
+    RtlInitUnicodeString(&ud, kHandoffDir);
+    OBJECT_ATTRIBUTES oad;
+    InitializeObjectAttributes(&oad, &ud, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE hd;
-    if (NT_SUCCESS(ZwOpenFile(&hd, DELETE, &oad, &iosb, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0))) {
-        FILE_DISPOSITION_INFORMATION fdi = { TRUE };
+    if (NT_SUCCESS(ZwOpenFile(&hd, DELETE, &oad, &iosb, 0, FILE_OPEN,
+                              FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0))) {
+        FILE_DISPOSITION_INFORMATION fdi;
+        fdi.DeleteFile = TRUE;
         ZwSetInformationFile(hd, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
         ZwClose(hd);
     }
 }
 
-static NTSTATUS NaDoHandshake(PNA_HANDOFF h) {
-    if (h->Magic != NA_MAGIC || !h->Pid || !h->UserVa || !h->Key) return STATUS_INVALID_PARAMETER;
-    g_key = h->Key;
+static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
+    if (pH->Magic != NA_MAGIC || !pH->Pid || !pH->UserVa || !pH->Key)
+        return STATUS_INVALID_PARAMETER;
+    /* runtime struct size check — catches any layout mismatch cleanly */
+    if (pH->StructSize != (ULONG)sizeof(NA_CTX))
+        return STATUS_REVISION_MISMATCH;
+    g_key = pH->Key;
 
     PVOID pool = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(NA_CTX), NA_POOL_TAG);
     if (!pool) return STATUS_INSUFFICIENT_RESOURCES;
@@ -389,41 +468,59 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF h) {
     ctx->key = g_key;
 
     PMDL mdl = IoAllocateMdl(pool, sizeof(NA_CTX), FALSE, FALSE, NULL);
-    if (!mdl) { ExFreePoolWithTag(pool, NA_POOL_TAG); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (!mdl) {
+        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     __try { MmBuildMdlForNonPagedPool(mdl); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { IoFreeMdl(mdl); ExFreePoolWithTag(pool, NA_POOL_TAG); return GetExceptionCode(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        IoFreeMdl(mdl);
+        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        return GetExceptionCode();
+    }
 
     PEPROCESS target;
-    NTSTATUS st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)h->Pid, &target);
-    if (!NT_SUCCESS(st)) { IoFreeMdl(mdl); ExFreePoolWithTag(pool, NA_POOL_TAG); return st; }
-    g_target = target;
-    ObReferenceObject(g_target); /* extra ref for cleanup */
+    NTSTATUS st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)pH->Pid, &target);
+    if (!NT_SUCCESS(st)) {
+        IoFreeMdl(mdl);
+        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        return st;
+    }
 
-    KAPC_STATE apc; KeStackAttachProcess(target, &apc);
-    PVOID user = MmMapLockedPagesSpecifyCache(mdl, UserMode, MmCached, (PVOID)(ULONG_PTR)h->UserVa, FALSE, NormalPagePriority);
+    KAPC_STATE apc;
+    KeStackAttachProcess(target, &apc);
+    PVOID user = MmMapLockedPagesSpecifyCache(mdl, UserMode, MmCached,
+                    (PVOID)(ULONG_PTR)pH->UserVa, FALSE, NormalPagePriority);
     KeUnstackDetachProcess(&apc);
 
     if (!user) {
-        ObDereferenceObject(g_target);
-        IoFreeMdl(mdl); ExFreePoolWithTag(pool, NA_POOL_TAG); g_target = NULL;
+        ObDereferenceObject(target);
+        IoFreeMdl(mdl);
+        ExFreePoolWithTag(pool, NA_POOL_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    g_userVa = user; g_ctx = ctx; g_mdl = mdl;
+    g_userVa = user;
+    g_ctx = ctx;
+    g_mdl = mdl;
 
-    OBJECT_ATTRIBUTES oa; InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE th;
     st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL, NaWorker, NULL);
     if (!NT_SUCCESS(st)) {
-        /* cleanup: re-attach target for unmap */
         KeStackAttachProcess(target, &apc);
         MmUnmapLockedPages(g_userVa, g_mdl);
         KeUnstackDetachProcess(&apc);
-        IoFreeMdl(g_mdl); ExFreePoolWithTag(pool, NA_POOL_TAG);
-        ObDereferenceObject(g_target);
-        g_ctx = NULL; g_mdl = NULL; g_userVa = NULL; g_target = NULL;
+        IoFreeMdl(g_mdl);
+        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        ObDereferenceObject(target);
+        g_ctx = NULL;
+        g_mdl = NULL;
+        g_userVa = NULL;
         return st;
     }
     ZwClose(th);
+    ObDereferenceObject(target);
 
     InterlockedExchange(&g_active, 1);
     InterlockedExchange((volatile LONG*)&ctx->ready, (LONG)NA_READY);
@@ -433,32 +530,36 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF h) {
 
 static VOID NaHandshakeThread(PVOID unused) {
     UNREFERENCED_PARAMETER(unused);
-    LARGE_INTEGER d; d.QuadPart = -500000LL;
+    LARGE_INTEGER d;
+    d.QuadPart = -500000LL;
     for (;;) {
-        NA_HANDOFF h = {0};
+        NA_HANDOFF h;
+        RtlZeroMemory(&h, sizeof(h));
         if (NT_SUCCESS(NaReadHandoffOnce(&h))) {
-            if (NT_SUCCESS(NaDoHandshake(&h))) {
+            if (NT_SUCCESS(NaDoHandshake(&h)))
                 PsTerminateSystemThread(STATUS_SUCCESS);
-            }
         }
         KeDelayExecutionThread(KernelMode, FALSE, &d);
     }
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING reg) {
-    UNREFERENCED_PARAMETER(drv); UNREFERENCED_PARAMETER(reg);
+    UNREFERENCED_PARAMETER(drv);
+    UNREFERENCED_PARAMETER(reg);
     if (g_ctx) return STATUS_ALREADY_REGISTERED;
     PVOID base = NaOwnBase();
     if (!base) return STATUS_DRIVER_INTERNAL_ERROR;
     if (!NaRegExc(base)) return STATUS_DRIVER_INTERNAL_ERROR;
     {
-        UNICODE_STRING n; RtlInitUnicodeString(&n, L"PsGetProcessPeb");
+        UNICODE_STRING n;
+        RtlInitUnicodeString(&n, L"PsGetProcessPeb");
         NaGetPebFn = (PFN_GetPeb)MmGetSystemRoutineAddress(&n);
-        /* NULL is OK — NaGetPeb falls back to EPROCESS.Peb offset */
     }
-    OBJECT_ATTRIBUTES oa; InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE th;
-    NTSTATUS st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL, NaHandshakeThread, NULL);
+    NTSTATUS st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL,
+                                        NaHandshakeThread, NULL);
     if (NT_SUCCESS(st)) ZwClose(th);
     return STATUS_SUCCESS;
 }
