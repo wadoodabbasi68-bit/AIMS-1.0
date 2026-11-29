@@ -60,7 +60,7 @@ typedef struct _NA_HANDOFF {
     ULONG     StructSize;
     ULONGLONG UserVa;
     ULONGLONG Reserved;
-} NA_HANDOFF;
+} NA_HANDOFF, *PNA_HANDOFF;
 
 static ULONG           g_key    = 0;
 static PNA_CTX         g_ctx    = NULL;
@@ -488,7 +488,7 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
     }
 
     KAPC_STATE apc;
-    KeStackAttachProcess(target, &apc);
+    KeStackAttachProcess((PRKPROCESS)target, &apc);
     PVOID user = MmMapLockedPagesSpecifyCache(mdl, UserMode, MmCached,
                     (PVOID)(ULONG_PTR)pH->UserVa, FALSE, NormalPagePriority);
     KeUnstackDetachProcess(&apc);
@@ -508,7 +508,7 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
     HANDLE th;
     st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL, NaWorker, NULL);
     if (!NT_SUCCESS(st)) {
-        KeStackAttachProcess(target, &apc);
+        KeStackAttachProcess((PRKPROCESS)target, &apc);
         MmUnmapLockedPages(g_userVa, g_mdl);
         KeUnstackDetachProcess(&apc);
         IoFreeMdl(g_mdl);

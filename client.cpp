@@ -2,6 +2,8 @@
 #include <tlhelp32.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdarg>
+#include <conio.h>
 #include <string>
 
 #define NA_MAGIC           0x4E413356UL
