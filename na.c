@@ -5,6 +5,7 @@
 #define NA_POOL_TAG        'xNaT'
 #define NA_MAGIC           0x4E413356UL
 #define NA_READY           0x4E415244UL
+#define NA_FAIL            0x4E41464CUL
 #define NA_MAX_XFER        0x4000
 #define NA_BATCH_MAX       48
 #define NA_MAX_MOD         128
@@ -58,8 +59,9 @@ typedef struct _NA_HANDOFF {
     ULONG     Key;
     ULONG     Pid;
     ULONG     StructSize;
-    ULONGLONG UserVa;
-    ULONGLONG Reserved;
+    ULONGLONG UserVa;      /* driver fills in: user VA of the mapped mailbox */
+    ULONG     State;       /* 0 = pending, NA_READY = mapped, NA_FAIL = rejected */
+    ULONG     Status;      /* NTSTATUS when State == NA_FAIL */
 } NA_HANDOFF, *PNA_HANDOFF;
 
 static ULONG           g_key    = 0;
@@ -76,31 +78,44 @@ static PFN_GetPeb NaGetPebFn = NULL;
 static VOID NaHandshakeThread(PVOID);
 static VOID NaWorker(PVOID);
 
-__declspec(noinline) static PVOID NaOwnBase(VOID) {
-    PUCHAR p = (PUCHAR)(ULONG_PTR)NaOwnBase;
-    p = (PUCHAR)((ULONG_PTR)p & ~0xFFFULL);
-    for (ULONG i = 0; i < 0x40000; i += 0x1000, p -= 0x1000) {
-        if (!MmIsAddressValid(p)) break;
-        if (*(USHORT*)p == 0x5A4D) return p;
-    }
-    return NULL;
+extern IMAGE_DOS_HEADER __ImageBase;
+
+/* kd2/kdmapper skips the header page by default, so the MZ scan below the
+   allocation is dead. __ImageBase is relocated by the mapper to the adjusted
+   image base (allocation - SizeOfHeaders), which is what RVA math needs. */
+static PVOID NaOwnBase(VOID) {
+    return (PVOID)&__ImageBase;
 }
 
 typedef struct _RT { ULONG B, E, U; } RT;
 typedef BOOLEAN (NTAPI *PFN_AddFT)(PVOID, ULONG, ULONG64);
 
 static BOOLEAN NaRegExc(PVOID base) {
-    if (!base) return FALSE;
-    __try {
-        PUCHAR nt = (PUCHAR)base + *(ULONG*)((PUCHAR)base + 0x3C);
-        ULONG rva = *(ULONG*)(nt + 160);
-        ULONG sz  = *(ULONG*)(nt + 164);
-        if (!rva || !sz) return FALSE;
-        UNICODE_STRING n;
-        RtlInitUnicodeString(&n, L"RtlAddFunctionTable");
-        PFN_AddFT fn = (PFN_AddFT)MmGetSystemRoutineAddress(&n);
-        return fn ? fn((PUCHAR)base + rva, sz / sizeof(RT), (ULONG64)base) : FALSE;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return FALSE; }
+    if (!base || (ULONG_PTR)base < 0x0000800000000000ULL) return FALSE;
+    if (!MmIsAddressValid(base)) return FALSE;
+
+    /* kd2 strips the header page by default: verify a real PE header before
+       touching it, otherwise skip registration and keep the driver running */
+    USHORT mz = 0;
+    SIZE_T got = 0;
+    MM_COPY_ADDRESS probe;
+    probe.VirtualAddress = base;
+    if (!NT_SUCCESS(MmCopyMemory(&mz, probe, sizeof(mz), MM_COPY_MEMORY_VIRTUAL, &got)) ||
+        got != sizeof(mz) || mz != IMAGE_DOS_SIGNATURE)
+        return FALSE;
+
+    ULONG lfanew = *(ULONG*)((PUCHAR)base + 0x3C);
+    if (lfanew < 0x40 || lfanew + 0xA8 > 0x1000) return FALSE;   /* NT hdr + exception dir */
+    PUCHAR nt = (PUCHAR)base + lfanew;
+    if (*(ULONG*)nt != 0x00004550UL) return FALSE;
+
+    ULONG rva = *(ULONG*)(nt + 160);
+    ULONG sz  = *(ULONG*)(nt + 164);
+    if (!rva || !sz) return FALSE;
+    UNICODE_STRING n;
+    RtlInitUnicodeString(&n, L"RtlAddFunctionTable");
+    PFN_AddFT fn = (PFN_AddFT)MmGetSystemRoutineAddress(&n);
+    return fn ? fn((PUCHAR)base + rva, sz / sizeof(RT), (ULONG64)base) : FALSE;
 }
 
 static PVOID NaGetPeb(PEPROCESS p) {
@@ -396,7 +411,6 @@ static VOID NaWorker(PVOID unused) {
 
 /* ---- handoff I/O using ZwCreateFile (11-arg) ---- */
 static const WCHAR kHandoffPath[] = L"\\SystemRoot\\Temp\\nvcache\\a.dat";
-static const WCHAR kHandoffDir[]  = L"\\SystemRoot\\Temp\\nvcache";
 
 static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
     UNICODE_STRING us;
@@ -406,7 +420,7 @@ static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
     HANDLE h = NULL;
     IO_STATUS_BLOCK iosb;
     NTSTATUS st = ZwCreateFile(&h, GENERIC_READ, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
-                               FILE_SHARE_READ, FILE_OPEN,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
                                FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(st)) return st;
     FILE_STANDARD_INFORMATION fsi;
@@ -423,60 +437,49 @@ static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
     return st;
 }
 
-static void NaDeleteHandoff(void) {
+/* report the mapped mailbox VA (or the rejection) back to the client */
+static void NaWriteHandoff(PNA_HANDOFF p) {
     UNICODE_STRING us;
     RtlInitUnicodeString(&us, kHandoffPath);
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE h = NULL;
     IO_STATUS_BLOCK iosb;
-    NTSTATUS st = ZwCreateFile(&h, DELETE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
-                               FILE_SHARE_DELETE, FILE_OPEN,
+    NTSTATUS st = ZwCreateFile(&h, GENERIC_WRITE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
                                FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
-    if (NT_SUCCESS(st)) {
-        FILE_DISPOSITION_INFORMATION fdi;
-        fdi.DeleteFile = TRUE;
-        ZwSetInformationFile(h, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
-        ZwClose(h);
-    }
-    UNICODE_STRING ud;
-    RtlInitUnicodeString(&ud, kHandoffDir);
-    OBJECT_ATTRIBUTES oad;
-    InitializeObjectAttributes(&oad, &ud, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    HANDLE hd = NULL;
-    st = ZwCreateFile(&hd, DELETE, &oad, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
-                      0, FILE_OPEN,
-                      FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0);
-    if (NT_SUCCESS(st)) {
-        FILE_DISPOSITION_INFORMATION fdi;
-        fdi.DeleteFile = TRUE;
-        ZwSetInformationFile(hd, &iosb, &fdi, sizeof(fdi), FileDispositionInformation);
-        ZwClose(hd);
-    }
+    if (!NT_SUCCESS(st)) return;
+    LARGE_INTEGER off;
+    off.QuadPart = 0;
+    ZwWriteFile(h, NULL, NULL, NULL, &iosb, p, sizeof(*p), &off, NULL);
+    ZwClose(h);
 }
 
 static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
-    if (pH->Magic != NA_MAGIC || !pH->Pid || !pH->UserVa || !pH->Key)
+    if (pH->Magic != NA_MAGIC || !pH->Pid || !pH->Key)
         return STATUS_INVALID_PARAMETER;
     if (pH->StructSize != (ULONG)sizeof(NA_CTX))
         return STATUS_REVISION_MISMATCH;
-    g_key = pH->Key;
 
-    PVOID pool = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(NA_CTX), NA_POOL_TAG);
-    if (!pool) return STATUS_INSUFFICIENT_RESOURCES;
-    RtlZeroMemory(pool, sizeof(NA_CTX));
+    /* the user mapping covers whole pages: keep the mailbox page-aligned and
+       page-sized so adjacent pool allocations are not exposed to user mode */
+    const SIZE_T ctxSize = (sizeof(NA_CTX) + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+    PVOID raw = ExAllocatePool2(POOL_FLAG_NON_PAGED, ctxSize + PAGE_SIZE, NA_POOL_TAG);
+    if (!raw) return STATUS_INSUFFICIENT_RESOURCES;
+    PVOID pool = (PVOID)(((ULONG_PTR)raw + PAGE_SIZE - 1) & ~(ULONG_PTR)(PAGE_SIZE - 1));
+    RtlZeroMemory(pool, ctxSize);
     PNA_CTX ctx = (PNA_CTX)pool;
-    ctx->key = g_key;
+    ctx->key = pH->Key;
 
-    PMDL mdl = IoAllocateMdl(pool, sizeof(NA_CTX), FALSE, FALSE, NULL);
+    PMDL mdl = IoAllocateMdl(pool, (ULONG)ctxSize, FALSE, FALSE, NULL);
     if (!mdl) {
-        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        ExFreePoolWithTag(raw, NA_POOL_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     __try { MmBuildMdlForNonPagedPool(mdl); }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         IoFreeMdl(mdl);
-        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        ExFreePoolWithTag(raw, NA_POOL_TAG);
         return GetExceptionCode();
     }
 
@@ -484,36 +487,48 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
     NTSTATUS st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)pH->Pid, &target);
     if (!NT_SUCCESS(st)) {
         IoFreeMdl(mdl);
-        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        ExFreePoolWithTag(raw, NA_POOL_TAG);
         return st;
     }
 
+    /* a fixed address is impossible: the user mapping allocates its own VAD and
+       raises STATUS_CONFLICTING_ADDRESSES over anything the client reserved.
+       let the kernel pick, then hand the VA back through the handoff file. */
     KAPC_STATE apc;
+    PVOID user = NULL;
     KeStackAttachProcess((PRKPROCESS)target, &apc);
-    PVOID user = MmMapLockedPagesSpecifyCache(mdl, UserMode, MmCached,
-                    (PVOID)(ULONG_PTR)pH->UserVa, FALSE, NormalPagePriority);
+    __try {
+        user = MmMapLockedPagesSpecifyCache(mdl, UserMode, MmCached, NULL, FALSE, NormalPagePriority);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        user = NULL;
+        st = GetExceptionCode();
+    }
     KeUnstackDetachProcess(&apc);
 
     if (!user) {
         ObDereferenceObject(target);
         IoFreeMdl(mdl);
-        ExFreePoolWithTag(pool, NA_POOL_TAG);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        ExFreePoolWithTag(raw, NA_POOL_TAG);
+        return NT_SUCCESS(st) ? STATUS_INSUFFICIENT_RESOURCES : st;
     }
-    g_userVa = user;
+
     g_ctx = ctx;
     g_mdl = mdl;
+    g_userVa = user;
+    g_key = pH->Key;
 
+    InterlockedExchange(&g_active, 1);
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE th = NULL;
     st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL, NaWorker, NULL);
     if (!NT_SUCCESS(st)) {
+        InterlockedExchange(&g_active, 0);
         KeStackAttachProcess((PRKPROCESS)target, &apc);
-        MmUnmapLockedPages(g_userVa, g_mdl);
+        MmUnmapLockedPages(user, mdl);
         KeUnstackDetachProcess(&apc);
-        IoFreeMdl(g_mdl);
-        ExFreePoolWithTag(pool, NA_POOL_TAG);
+        IoFreeMdl(mdl);
+        ExFreePoolWithTag(raw, NA_POOL_TAG);
         ObDereferenceObject(target);
         g_ctx = NULL; g_mdl = NULL; g_userVa = NULL;
         return st;
@@ -521,9 +536,12 @@ static NTSTATUS NaDoHandshake(PNA_HANDOFF pH) {
     ZwClose(th);
     ObDereferenceObject(target);
 
-    InterlockedExchange(&g_active, 1);
+    pH->UserVa = (ULONGLONG)(ULONG_PTR)user;
+    pH->State = NA_READY;
+    pH->Status = 0;
+    NaWriteHandoff(pH);
+
     InterlockedExchange((volatile LONG*)&ctx->ready, (LONG)NA_READY);
-    NaDeleteHandoff();
     return STATUS_SUCCESS;
 }
 
@@ -534,9 +552,14 @@ static VOID NaHandshakeThread(PVOID unused) {
     for (;;) {
         NA_HANDOFF h;
         RtlZeroMemory(&h, sizeof(h));
-        if (NT_SUCCESS(NaReadHandoffOnce(&h))) {
-            if (NT_SUCCESS(NaDoHandshake(&h)))
+        if (NT_SUCCESS(NaReadHandoffOnce(&h)) && h.State == 0) {
+            NTSTATUS st = NaDoHandshake(&h);
+            if (NT_SUCCESS(st))
                 PsTerminateSystemThread(STATUS_SUCCESS);
+            h.UserVa = 0;
+            h.State = NA_FAIL;
+            h.Status = (ULONG)st;
+            NaWriteHandoff(&h);
         }
         KeDelayExecutionThread(KernelMode, FALSE, &d);
     }
@@ -547,8 +570,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING reg) {
     UNREFERENCED_PARAMETER(reg);
     if (g_ctx) return STATUS_ALREADY_REGISTERED;
     PVOID base = NaOwnBase();
-    if (!base) return STATUS_DRIVER_INTERNAL_ERROR;
-    if (!NaRegExc(base)) return STATUS_DRIVER_INTERNAL_ERROR;
+    if (base) NaRegExc(base);   /* best effort: kd2 strips the header page */
     {
         UNICODE_STRING n;
         RtlInitUnicodeString(&n, L"PsGetProcessPeb");
@@ -560,5 +582,5 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING reg) {
     NTSTATUS st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, &oa, NULL, NULL,
                                         NaHandshakeThread, NULL);
     if (NT_SUCCESS(st)) ZwClose(th);
-    return STATUS_SUCCESS;
+    return st;
 }

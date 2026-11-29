@@ -8,6 +8,7 @@
 
 #define NA_MAGIC           0x4E413356UL
 #define NA_READY           0x4E415244UL
+#define NA_FAIL            0x4E41464CUL
 #define NA_MAX_XFER        0x4000
 #define NA_BATCH_MAX       48
 #define NA_MAX_MOD         128
@@ -38,12 +39,13 @@ struct NaHandoff {
     ULONG Key;
     ULONG Pid;
     ULONG StructSize;
-    ULONGLONG UserVa;
-    ULONGLONG Reserved;
+    ULONGLONG UserVa;   // driver fills in
+    ULONG State;        // 0 pending, NA_READY mapped, NA_FAIL rejected
+    ULONG Status;       // NTSTATUS on NA_FAIL
 };
 
-static const wchar_t* kHandoffDir  = L"C:\\Windows\\Temp\\nvcache";
-static const wchar_t* kHandoffPath = L"C:\\Windows\\Temp\\nvcache\\a.dat";
+static wchar_t kHandoffDir[MAX_PATH]  = L"C:\\Windows\\Temp\\nvcache";
+static wchar_t kHandoffPath[MAX_PATH] = L"C:\\Windows\\Temp\\nvcache\\a.dat";
 static NaCtx* g_ctx = nullptr;
 
 static HANDLE g_con = INVALID_HANDLE_VALUE;
@@ -106,6 +108,17 @@ static bool IsReady(void* va) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+static bool ReadHandoff(NaHandoff* out) {
+    HANDLE f = CreateFileW(kHandoffPath, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD rd = 0;
+    BOOL ok = ReadFile(f, out, sizeof(*out), &rd, NULL);
+    CloseHandle(f);
+    return ok && rd == sizeof(*out);
+}
+
 static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* in, void* out, DWORD timeoutMs = 5000) {
     if (!g_ctx) return false;
     g_ctx->pid = pid; g_ctx->cmd = cmd; g_ctx->addr = addr; g_ctx->size = size;
@@ -157,6 +170,14 @@ static int run_main(void) {
 
     system("cls");
 
+    /* \SystemRoot in the driver is the real Windows directory, not always C: */
+    wchar_t win[MAX_PATH];
+    UINT winLen = GetWindowsDirectoryW(win, MAX_PATH);
+    if (winLen > 0 && winLen < MAX_PATH) {
+        _snwprintf_s(kHandoffDir, MAX_PATH, _TRUNCATE, L"%ls\\Temp\\nvcache", win);
+        _snwprintf_s(kHandoffPath, MAX_PATH, _TRUNCATE, L"%ls\\Temp\\nvcache\\a.dat", win);
+    }
+
     PrintLine();
     Col(C_INFO); printf("  AIMS CLIENT v11 (handshake only)              \n"); Reset();
     Col(C_DIM); printf("  driver must already be mapped via kd2.exe     \n"); Reset();
@@ -174,41 +195,53 @@ static int run_main(void) {
     }
     StepOK();
 
-    StepBegin(step++, total, "Reserving mailbox page");
-    void* va = VirtualAlloc(NULL, sizeof(NaCtx), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!va) { StepFail("VirtualAlloc failed"); return 1; }
-    char detail[80];
-    snprintf(detail, sizeof(detail), "at 0x%p size %zu", va, sizeof(NaCtx));
-    StepOK(detail);
-
     StepBegin(step++, total, "Writing handoff file");
     NaHandoff h;
     RtlZeroMemory(&h, sizeof(h));
     h.Magic = NA_MAGIC;
-    h.Key = (ULONG)(GetTickCount64() ^ (ULONG_PTR)va) | 0x80000000;
+    h.Key = (ULONG)(GetTickCount64() ^ (ULONGLONG)GetCurrentProcessId()) | 0x80000000;
     if (!h.Key) h.Key = 0xDEADBEEF;
     h.Pid = GetCurrentProcessId();
     h.StructSize = (ULONG)sizeof(NaCtx);
-    h.UserVa = (ULONGLONG)va;
-    HANDLE f = CreateFileW(kHandoffPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+    h.UserVa = 0;
+    h.State = 0;
+    h.Status = 0;
+    HANDLE f = CreateFileW(kHandoffPath, GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, NULL);
     if (f == INVALID_HANDLE_VALUE) {
         char b[80];
-        snprintf(b, sizeof(b), "cannot write file (err %lu) — run as admin", GetLastError());
+        snprintf(b, sizeof(b), "cannot write file (err %lu) - run as admin", GetLastError());
         StepFail(b);
         return 1;
     }
     DWORD w = 0;
-    WriteFile(f, &h, sizeof(h), &w, NULL);
+    if (!WriteFile(f, &h, sizeof(h), &w, NULL) || w != sizeof(h)) {
+        StepFail("cannot write handoff data");
+        CloseHandle(f);
+        return 1;
+    }
     CloseHandle(f);
     StepOK();
 
-        StepBegin(step++, total, "Waiting for handshake");
+    StepBegin(step++, total, "Waiting for driver to map mailbox");
+    void* va = nullptr;
+    ULONG failStatus = 0;
     DWORD start = GetTickCount();
     DWORD lastBeat = start;
     int dots = 0;
     while (GetTickCount() - start < 60000) {
-        if (IsReady(va)) { g_ctx = (NaCtx*)va; break; }
+        NaHandoff r;
+        if (ReadHandoff(&r) && r.Magic == NA_MAGIC &&
+            r.Key == h.Key && r.Pid == h.Pid &&
+            r.StructSize == (ULONG)sizeof(NaCtx)) {
+            if (r.State == NA_FAIL) { failStatus = r.Status; break; }
+            if (r.State == NA_READY && r.UserVa) {
+                va = (void*)(ULONG_PTR)r.UserVa;
+                break;
+            }
+        }
         DWORD now = GetTickCount();
         if (now - lastBeat > 1000) {
             lastBeat = now;
@@ -218,15 +251,29 @@ static int run_main(void) {
         }
         Sleep(50);
     }
-    if (!g_ctx) {
-        printf("\n");
-        StepFail("timeout after 60s");
-        if (GetFileAttributesW(kHandoffPath) != INVALID_FILE_ATTRIBUTES)
-            printf("[!] a.dat still present -> driver did NOT read it\n");
-        else
-            printf("[!] a.dat gone -> driver read it but handshake failed\n");
+    if (dots) printf("\n");
+    if (failStatus) {
+        StepFail("driver rejected handshake");
+        Info("NTSTATUS 0x%08lX", failStatus);
+        DeleteFileW(kHandoffPath);
         return 1;
     }
+    if (!va) {
+        StepFail("timeout after 60s");
+        printf("[!] driver never reported a mailbox -> check kd2's DriverEntry status\n");
+        return 1;
+    }
+    DeleteFileW(kHandoffPath);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "mailbox at 0x%p", va);
+    StepOK(detail);
+
+    StepBegin(step++, total, "Waiting for mailbox ready");
+    g_ctx = (NaCtx*)va;
+    start = GetTickCount();
+    while (GetTickCount() - start < 10000 && !IsReady(va))
+        Sleep(10);
+    if (!IsReady(va)) { StepFail("ready flag not set"); return 1; }
     StepOK();
 
     StepBegin(step++, total, "Waiting for robrun.exe to start");
