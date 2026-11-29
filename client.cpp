@@ -104,6 +104,14 @@ static DWORD FindProc(const wchar_t* name) {
     return pid;
 }
 
+static bool IsReady(void* va) {
+    __try {
+        return ((NaCtx*)va)->ready == NA_READY;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* in, void* out, DWORD timeoutMs = 5000) {
     if (!g_ctx) return false;
     g_ctx->pid = pid;
@@ -160,7 +168,8 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleMode(g_con, ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_PROCESSED_OUTPUT);
 
     system("cls");
-    std::wstring mapper = L"kdmapper.exe", driver = L"na.sys";
+    std::wstring mapper = L"kdmapper.exe";
+    std::wstring driver = L"na.sys";
     for (int i = 1; i < argc; i++) {
         if (!_wcsicmp(argv[i], L"--mapper") && i + 1 < argc) mapper = argv[++i];
         else if (!_wcsicmp(argv[i], L"--driver") && i + 1 < argc) driver = argv[++i];
@@ -168,7 +177,7 @@ int wmain(int argc, wchar_t** argv) {
 
     PrintLine();
     Col(C_INFO);
-    printf("  AIMS MAPPER v7                              \n");
+    printf("  AIMS MAPPER v8                              \n");
     Reset();
     Col(C_DIM);
     printf("  map before game, driver wakes on handshake  \n");
@@ -257,12 +266,10 @@ int wmain(int argc, wchar_t** argv) {
     StepBegin(step++, total, "Waiting for handshake");
     DWORD start = GetTickCount();
     while (GetTickCount() - start < 15000) {
-        __try {
-            if (((NaCtx*)va)->ready == NA_READY) {
-                g_ctx = (NaCtx*)va;
-                break;
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (IsReady(va)) {
+            g_ctx = (NaCtx*)va;
+            break;
+        }
         Sleep(50);
     }
     if (!g_ctx) {
