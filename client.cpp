@@ -62,9 +62,7 @@ static void PrintLine() {
     Reset();
 }
 static void StepBegin(int n, int tot, const char* desc) {
-    Col(C_INFO);
-    printf(" [%d/%d] ", n, tot);
-    Reset();
+    Col(C_INFO); printf(" [%d/%d] ", n, tot); Reset();
     printf("%-44s ", desc);
     fflush(stdout);
 }
@@ -93,8 +91,7 @@ static void Info(const char* fmt, ...) {
 static DWORD FindProc(const wchar_t* name) {
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (s == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32W pe;
-    pe.dwSize = sizeof(pe);
+    PROCESSENTRY32W pe; pe.dwSize = sizeof(pe);
     DWORD pid = 0;
     if (Process32FirstW(s, &pe)) {
         do { if (!_wcsicmp(pe.szExeFile, name)) { pid = pe.th32ProcessID; break; } }
@@ -105,19 +102,13 @@ static DWORD FindProc(const wchar_t* name) {
 }
 
 static bool IsReady(void* va) {
-    __try {
-        return ((NaCtx*)va)->ready == NA_READY;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    __try { return ((NaCtx*)va)->ready == NA_READY; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* in, void* out, DWORD timeoutMs = 5000) {
     if (!g_ctx) return false;
-    g_ctx->pid = pid;
-    g_ctx->cmd = cmd;
-    g_ctx->addr = addr;
-    g_ctx->size = size;
+    g_ctx->pid = pid; g_ctx->cmd = cmd; g_ctx->addr = addr; g_ctx->size = size;
     if (in && size) memcpy(g_ctx->data, in, size);
     InterlockedIncrement(&g_ctx->seq);
     LONG t = g_ctx->seq;
@@ -134,9 +125,6 @@ static bool Send(ULONG cmd, DWORD pid, ULONGLONG addr, ULONG size, const void* i
 static bool NaRead(DWORD pid, ULONGLONG a, void* b, ULONG s) {
     return s <= NA_MAX_XFER && Send(NA_CMD_READ, pid, a, s, nullptr, b);
 }
-static bool NaWrite(DWORD pid, ULONGLONG a, const void* b, ULONG s) {
-    return s <= NA_MAX_XFER && Send(NA_CMD_WRITE, pid, a, s, b, nullptr);
-}
 static bool NaBase(DWORD pid, ULONGLONG* out) {
     if (!Send(NA_CMD_BASE, pid, 0, 0, nullptr, nullptr)) return false;
     *out = *(ULONGLONG*)g_ctx->data;
@@ -146,10 +134,7 @@ static bool NaMod(DWORD pid, const wchar_t* n, ULONGLONG* b, ULONG* s) {
     size_t len = wcslen(n);
     if (len >= NA_MAX_MOD) return false;
     memcpy(g_ctx->data, n, (len + 1) * sizeof(wchar_t));
-    g_ctx->pid = pid;
-    g_ctx->cmd = NA_CMD_MOD;
-    g_ctx->addr = 0;
-    g_ctx->size = 0;
+    g_ctx->pid = pid; g_ctx->cmd = NA_CMD_MOD; g_ctx->addr = 0; g_ctx->size = 0;
     InterlockedIncrement(&g_ctx->seq);
     LONG t = g_ctx->seq;
     DWORD start = GetTickCount();
@@ -158,15 +143,11 @@ static bool NaMod(DWORD pid, const wchar_t* n, ULONGLONG* b, ULONG* s) {
         if (GetTickCount() - start > 5000) return false;
     }
     if (g_ctx->status < 0) return false;
-    *b = g_ctx->addr;
-    *s = g_ctx->size;
+    *b = g_ctx->addr; *s = g_ctx->size;
     return true;
 }
 
-static int run_main(int argc, wchar_t** argv) {
-    UNREFERENCED_PARAMETER(argc);
-    UNREFERENCED_PARAMETER(argv);
-
+static int run_main(void) {
     g_con = GetStdHandle(STD_OUTPUT_HANDLE);
     if (g_con != INVALID_HANDLE_VALUE && g_con != NULL) {
         DWORD mode = 0;
@@ -177,16 +158,12 @@ static int run_main(int argc, wchar_t** argv) {
     system("cls");
 
     PrintLine();
-    Col(C_INFO);
-    printf("  AIMS CLIENT v10 (handshake only — no mapping)   \n");
-    Reset();
-    Col(C_DIM);
-    printf("  assumes driver is already mapped via kdmapper  \n");
-    Reset();
+    Col(C_INFO); printf("  AIMS CLIENT v11 (handshake only)              \n"); Reset();
+    Col(C_DIM); printf("  driver must already be mapped via kd2.exe     \n"); Reset();
     PrintLine();
     printf("\n");
 
-    int step = 1, total = 4;
+    int step = 1, total = 5;
 
     StepBegin(step++, total, "Cleaning stale handoff");
     DeleteFileW(kHandoffPath);
@@ -198,7 +175,7 @@ static int run_main(int argc, wchar_t** argv) {
     StepOK();
 
     StepBegin(step++, total, "Reserving mailbox page");
-    void* va = VirtualAlloc(NULL, sizeof(NaCtx), MEM_RESERVE, PAGE_READWRITE);
+    void* va = VirtualAlloc(NULL, sizeof(NaCtx), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!va) { StepFail("VirtualAlloc failed"); return 1; }
     char detail[80];
     snprintf(detail, sizeof(detail), "at 0x%p size %zu", va, sizeof(NaCtx));
@@ -228,16 +205,16 @@ static int run_main(int argc, wchar_t** argv) {
 
     StepBegin(step++, total, "Waiting for handshake");
     DWORD start = GetTickCount();
-    while (GetTickCount() - start < 15000) {
+    while (GetTickCount() - start < 60000) {
         if (IsReady(va)) { g_ctx = (NaCtx*)va; break; }
         Sleep(50);
     }
     if (!g_ctx) {
-        StepFail("timeout — driver already claimed by previous client, or not mapped");
-        printf("\n");
-        Col(C_WARN);
-        printf("  if you mapped then crashed earlier, REBOOT then map once + run this client once\n");
-        Reset();
+        StepFail("timeout after 60s");
+        if (GetFileAttributesW(kHandoffPath) != INVALID_FILE_ATTRIBUTES)
+            printf("[!] a.dat still present -> driver did NOT read it (map or thread problem)\n");
+        else
+            printf("[!] a.dat gone -> driver read it but handshake failed\n");
         return 1;
     }
     StepOK();
@@ -251,11 +228,7 @@ static int run_main(int argc, wchar_t** argv) {
         if (gamePid) break;
         Sleep(500);
     }
-    if (!gamePid) {
-        printf("\n");
-        StepFail("robrun.exe not detected in 2 minutes");
-        return 1;
-    }
+    if (!gamePid) { StepFail("robrun.exe not detected in 2 minutes"); return 1; }
     printf("\n");
     Info("game pid: %lu", gamePid);
     Sleep(3000);
@@ -263,9 +236,7 @@ static int run_main(int argc, wchar_t** argv) {
 
     printf("\n");
     PrintLine();
-    Col(C_INFO);
-    printf("  VERIFYING\n");
-    Reset();
+    Col(C_INFO); printf("  VERIFYING\n"); Reset();
     PrintLine();
 
     ULONGLONG base = 0;
@@ -277,8 +248,7 @@ static int run_main(int argc, wchar_t** argv) {
     if (mz[0] != 'M' || mz[1] != 'Z') { StepFail("bad MZ signature"); return 1; }
     Info("MZ OK");
 
-    ULONGLONG ga = 0;
-    ULONG gs = 0;
+    ULONGLONG ga = 0; ULONG gs = 0;
     if (NaMod(gamePid, L"GameAssembly.dll", &ga, &gs))
         Info("GameAssembly.dll: 0x%llX size 0x%X", ga, gs);
     else
@@ -286,19 +256,16 @@ static int run_main(int argc, wchar_t** argv) {
 
     printf("\n");
     PrintLine();
-    Col(C_OK);
-    printf("  READY - driver active, aim/ESP can run    \n");
-    Reset();
+    Col(C_OK); printf("  READY - driver active, aim/ESP can run    \n"); Reset();
     PrintLine();
     return 0;
 }
 
-int wmain(int argc, wchar_t** argv) {
+int wmain(int, wchar_t**) {
     int rc = 99;
-    __try {
-        rc = run_main(argc, argv);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        printf("\n[ CRASH: SEH exception 0x%08X ]\n", GetExceptionCode());
+    __try { rc = run_main(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        printf("\n[ CRASH: SEH 0x%08X ]\n", GetExceptionCode());
         rc = 99;
     }
     printf("\n[ exit code: %d ]\n", rc);
