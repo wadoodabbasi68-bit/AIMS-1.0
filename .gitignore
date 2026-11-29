@@ -1,8 +1,0 @@
-packages/
-bin/
-obj/
-.vs/
-*.sys
-*.pdb
-artifacts/
-__pycache__/

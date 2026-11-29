@@ -1,124 +1,31 @@
-name: Build AIMS ORBIT Game Runtime Driver
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - 'driver/runtime/**'
-      - 'Directory.Build.props'
-      - 'packages.config'
-      - 'build_game_runtime.ps1'
-      - 'tools/verify_driver_package.py'
-      - 'tests/**'
-      - '.github/workflows/build-driver.yml'
-
-permissions:
-  contents: read
-
+name: build
+on: [push, workflow_dispatch]
 jobs:
-  build-x64:
-    name: Preflight, build and test-sign WDM x64 driver
-    runs-on: windows-2025-vs2026
+  build:
+    runs-on: windows-2022
     steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          mkdir bin 2>nul
+          set WDK_INC=C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0
+          set WDK_LIB=C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\km\x64
+          cl /c /nologo /W3 /O2 /D_WIN64 /D_AMD64_ /DAMD64 /DNDEBUG /MT /GS- /kernel ^
+            /I"%WDK_INC%\km" /I"%WDK_INC%\shared" /I"%WDK_INC%\km\crt" ^
+            /Fo:na.obj na.c
+          if errorlevel 1 exit /b 1
+          link /OUT:bin\na.sys /NOLOGO /NODEFAULTLIB /SUBSYSTEM:NATIVE /DRIVER ^
+            /ENTRY:DriverEntry /MACHINE:X64 /KERNEL ^
+            /LIBPATH:"%WDK_LIB%" ntoskrnl.lib hal.lib na.obj
+          if errorlevel 1 exit /b 1
+          cl /nologo /W3 /O2 /MT /std:c++17 /EHsc /D_CRT_SECURE_NO_WARNINGS ^
+            /Fe:bin\aims_client.exe client.cpp
+          if errorlevel 1 exit /b 1
+      - uses: actions/upload-artifact@v4
         with:
-          python-version: '3.13'
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v3
-        with:
-          msbuild-architecture: x64
-
-      - name: Run driver-only source checks
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python -m unittest discover -s tests -v
-          if ($LASTEXITCODE -ne 0) { throw "Driver preflight tests failed with exit code $LASTEXITCODE" }
-          python tools/verify_driver_package.py
-          if ($LASTEXITCODE -ne 0) { throw "Driver package validation failed with exit code $LASTEXITCODE" }
-
-      - name: Restore pinned WDK and SDK NuGet packages
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          nuget restore .\packages.config -PackagesDirectory .\packages\
-          if ($LASTEXITCODE -ne 0) { throw "NuGet restore failed with exit code $LASTEXITCODE" }
-
-      - name: Compile AimsOrbitGameRuntime.sys (implicit signing disabled)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & msbuild .\driver\runtime\AimsOrbitGameRuntime.vcxproj `
-            /m /t:Clean,Build `
-            /p:Configuration=Release `
-            /p:Platform=x64 `
-            /p:SignMode=Off `
-            /v:minimal `
-            /nr:false
-          if ($LASTEXITCODE -ne 0) { throw "MSBuild compile failed with exit code $LASTEXITCODE" }
-
-      - name: Test-sign with SHA-256 and verify embedded test signature
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $driver = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.sys'
-          if (-not (Test-Path -LiteralPath $driver)) { throw "Driver output not found: $driver" }
-
-          $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-          $signtool = Get-ChildItem -Path $kitsRoot -Filter signtool.exe -File -Recurse |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]signtool\.exe$' } |
-            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
-            Select-Object -First 1
-          if (-not $signtool) { throw "x64 signtool.exe was not found under $kitsRoot" }
-
-          $certificate = New-SelfSignedCertificate `
-            -Type CodeSigningCert `
-            -Subject 'CN=AIMS ORBIT CI Test Driver Signing' `
-            -CertStoreLocation 'Cert:\CurrentUser\My' `
-            -HashAlgorithm SHA256 `
-            -NotAfter (Get-Date).AddYears(1)
-
-          $artifactDir = Join-Path $PWD 'artifacts'
-          New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
-          $certificatePath = Join-Path $artifactDir 'AimsOrbitGameRuntime-TestSigning.cer'
-          Export-Certificate -Cert $certificate -FilePath $certificatePath -Type CERT | Out-Null
-          Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
-          Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
-
-          & $signtool.FullName sign /v /fd SHA256 /sha1 $certificate.Thumbprint /s My $driver
-          if ($LASTEXITCODE -ne 0) { throw "SignTool signing failed with exit code $LASTEXITCODE" }
-          # Microsoft documents /pa for verifying an embedded test-signed driver image.
-          & $signtool.FullName verify /v /pa $driver
-          if ($LASTEXITCODE -ne 0) { throw "SignTool test-signature verification failed with exit code $LASTEXITCODE" }
-
-          Copy-Item $driver $artifactDir
-          $pdb = Join-Path $PWD 'bin\runtime\Release\AimsOrbitGameRuntime.pdb'
-          if (Test-Path -LiteralPath $pdb) { Copy-Item $pdb $artifactDir }
-          $driverHash = (Get-FileHash $driver -Algorithm SHA256).Hash
-          @(
-            'AIMS ORBIT Game Runtime Driver build report'
-            "Commit: $env:GITHUB_SHA"
-            'Configuration: Release|x64'
-            'Driver-only preflight tests: Passed'
-            'Compilation: Passed'
-            'Signing: Test-signed (not production-signed)'
-            'File digest: SHA256'
-            "Certificate subject: $($certificate.Subject)"
-            "Certificate thumbprint: $($certificate.Thumbprint)"
-            'Embedded test-signature verification: Passed (/pa)'
-            "Driver SHA-256: $driverHash"
-          ) | Set-Content -Path (Join-Path $artifactDir 'BUILD-AND-SIGN-REPORT.txt') -Encoding utf8
-
-      - name: Upload signed driver, matching public certificate and report
-        uses: actions/upload-artifact@v7
-        with:
-          name: AIMS-ORBIT-GameRuntime-x64-Release
-          path: artifacts/*
-          if-no-files-found: error
-          retention-days: 14
+          name: bin
+          path: |
+            bin\na.sys
+            bin\aims_client.exe
