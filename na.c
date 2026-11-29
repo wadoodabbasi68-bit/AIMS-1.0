@@ -408,7 +408,7 @@ static NTSTATUS NaReadHandoffOnce(PNA_HANDOFF pOut) {
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE h;
     IO_STATUS_BLOCK iosb;
-    NTSTATUS st = ZwOpenFile(&h, GENERIC_READ, &oa, &iosb, FILE_SHARE_READ, FILE_OPEN,
+    NTSTATUS st = ZwOpenFile(&h, GENERIC_READ, &oa, &iosb, FILE_SHARE_READ,
                              FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(st)) return st;
     FILE_STANDARD_INFORMATION fsi;
@@ -432,7 +432,7 @@ static void NaDeleteHandoff(void) {
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE h;
     IO_STATUS_BLOCK iosb;
-    if (NT_SUCCESS(ZwOpenFile(&h, DELETE, &oa, &iosb, FILE_SHARE_DELETE, FILE_OPEN,
+    if (NT_SUCCESS(ZwOpenFile(&h, DELETE, &oa, &iosb, FILE_SHARE_DELETE,
                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
         FILE_DISPOSITION_INFORMATION fdi;
         fdi.DeleteFile = TRUE;
@@ -444,7 +444,7 @@ static void NaDeleteHandoff(void) {
     OBJECT_ATTRIBUTES oad;
     InitializeObjectAttributes(&oad, &ud, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE hd;
-    if (NT_SUCCESS(ZwOpenFile(&hd, DELETE, &oad, &iosb, 0, FILE_OPEN,
+    if (NT_SUCCESS(ZwOpenFile(&hd, DELETE, &oad, &iosb, 0,
                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE, NULL, 0))) {
         FILE_DISPOSITION_INFORMATION fdi;
         fdi.DeleteFile = TRUE;
