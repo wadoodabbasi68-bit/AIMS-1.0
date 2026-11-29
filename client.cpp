@@ -203,16 +203,26 @@ static int run_main(void) {
     CloseHandle(f);
     StepOK();
 
-    StepBegin(step++, total, "Waiting for handshake");
+        StepBegin(step++, total, "Waiting for handshake");
     DWORD start = GetTickCount();
+    DWORD lastBeat = start;
+    int dots = 0;
     while (GetTickCount() - start < 60000) {
         if (IsReady(va)) { g_ctx = (NaCtx*)va; break; }
+        DWORD now = GetTickCount();
+        if (now - lastBeat > 1000) {
+            lastBeat = now;
+            dots++;
+            printf(".");
+            fflush(stdout);
+        }
         Sleep(50);
     }
     if (!g_ctx) {
+        printf("\n");
         StepFail("timeout after 60s");
         if (GetFileAttributesW(kHandoffPath) != INVALID_FILE_ATTRIBUTES)
-            printf("[!] a.dat still present -> driver did NOT read it (map or thread problem)\n");
+            printf("[!] a.dat still present -> driver did NOT read it\n");
         else
             printf("[!] a.dat gone -> driver read it but handshake failed\n");
         return 1;
